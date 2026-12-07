@@ -946,6 +946,85 @@ async function test(name, fn) {
     t.stop();
   });
 
+  await test('netflix mode: snaps cue boundaries within 0.6s and reserves second-line height when temporarily absent', async () => {
+    const reserve = (t) => t.html.querySelector('#multisub-overlay').classList.contains('multisub-reserve-second');
+    const en = [
+      { start: 10.0, end: 13.0, text: 'en early-zh' },
+      { start: 15.0, end: 18.0, text: 'en late-zh' },
+      { start: 20.0, end: 23.0, text: 'en longer-diff' }
+    ];
+    const zh = [
+      // Chinese starts 0.25s earlier and ends 0.25s later -> snaps to [10.0, 13.0]
+      { start: 9.75, end: 13.25, text: 'zh 1' },
+      // Chinese starts 0.25s later and ends 0.25s earlier -> snaps to [15.0, 18.0]
+      { start: 15.25, end: 17.75, text: 'zh 2' },
+      // Chinese starts 0.9s later (> 0.6s) -> start stays 20.9, end snaps to 23.0
+      { start: 20.9, end: 23.2, text: 'zh 3' }
+    ];
+    const t = boot({ stored: settingsWith({ mode: 'netflix' }), ping: () => ({ ok: true, engine: null }) });
+    await toFetch(t);
+    t.fromPage({ type: 'cues', movieId: '81', trackId: 'en:SUBTITLES:0', purpose: 'source', cues: en });
+    t.fromPage({ type: 'cues', movieId: '81', trackId: 'zh:SUBTITLES:2', purpose: 'reference', cues: zh });
+    const at = async (time) => { t.video.currentTime = time; await sleep(150); };
+
+    // Before cue 0 starts: neither is shown (even though raw zh started at 9.75)
+    await at(9.85);
+    assert.equal(t.overlayOriginal().style.display, 'none');
+    assert.equal(t.overlayText().style.display, 'none');
+    assert.ok(!reserve(t));
+
+    // At cue 0 start: both appear together
+    await at(10.05);
+    assert.equal(t.overlayOriginal().textContent, 'en early-zh');
+    assert.equal(t.overlayText().textContent, 'zh 1');
+    assert.ok(!reserve(t));
+
+    // Past cue 0 end + CUE_HOLD_SEC (13.15): both disappear together (even though raw zh ended at 13.25)
+    await at(13.20);
+    assert.equal(t.overlayOriginal().style.display, 'none');
+    assert.equal(t.overlayText().style.display, 'none');
+
+    // At cue 1 start: both appear together (even though raw zh started at 15.25)
+    await at(15.05);
+    assert.equal(t.overlayOriginal().textContent, 'en late-zh');
+    assert.equal(t.overlayText().textContent, 'zh 2');
+    assert.ok(!reserve(t));
+
+    // At cue 1 end (17.90): both still stay together (even though raw zh ended at 17.75)
+    await at(17.90);
+    assert.equal(t.overlayOriginal().textContent, 'en late-zh');
+    assert.equal(t.overlayText().textContent, 'zh 2');
+
+    // At cue 2 start (20.2): en is on screen, zh > 0.6s away so absent -> reserveSecond kicks in
+    await at(20.2);
+    assert.equal(t.overlayOriginal().textContent, 'en longer-diff');
+    assert.equal(t.overlayText().style.display, 'none');
+    assert.ok(reserve(t), 'reserves second-line space when second line is temporarily absent');
+
+    // Once zh 3 appears at 21.0: reserveSecond turns off
+    await at(21.0);
+    assert.equal(t.overlayText().textContent, 'zh 3');
+    assert.ok(!reserve(t), 'no reserve class when both lines show');
+
+    // Annotate mode never reserves a second line
+    await t.setSettings({ mode: 'annotate', prefsUpdatedAt: 25 });
+    await at(20.2);
+    assert.ok(!reserve(t), 'annotate never reserves second line');
+
+    // Non-merged mode never reserves a second line
+    await t.setSettings({ mode: 'netflix', mergedMode: false, prefsUpdatedAt: 30 });
+    await at(20.2);
+    assert.ok(!reserve(t), 'non-merged never reserves second line');
+
+    // Hint shown -> does not reserve second line
+    await t.setSettings({ mode: 'netflix', mergedMode: true, targetLang: 'ko', prefsUpdatedAt: 35 });
+    await at(20.2);
+    assert.ok(t.hint().textContent.length > 0);
+    assert.ok(!reserve(t), 'no reserve when no second track or hint is shown');
+
+    t.stop();
+  });
+
   // --- Several instances on one page (the extension reloaded under an open
   // tab) and an instance whose extension context is gone.
   const overlaysOn = (page) => page.html.querySelectorAll('#multisub-overlay');

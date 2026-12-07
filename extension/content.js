@@ -154,6 +154,7 @@
     secondTrackId: null,
     secondState: 'unknown', // unknown | loading | ready | none | failed
     secondCues: [],
+    snappedSecondCues: [],
     secondTimer: null,
     secondTimedOut: false,
     // --- pipeline
@@ -494,6 +495,7 @@
       if (msg.trackId !== state.secondTrackId) return; // superseded by a newer choice
       clearSecondTimer();
       state.secondCues = cuesFrom(msg);
+      rebuildSnappedSecondCues();
       state.secondState = state.secondCues.length ? 'ready' : 'failed';
       dbg('second track cues:', state.secondCues.length);
       onSecondSettled();
@@ -501,6 +503,7 @@
     }
     if (msg.trackId !== state.activeTrackId) return; // superseded by a newer track switch
     state.cues = cuesFrom(msg);
+    rebuildSnappedSecondCues();
     dbg('primary cues:', state.cues.length);
     if (!state.cues.length) { enableFallback('empty-track'); return; }
     state.fallback = false;
@@ -637,6 +640,7 @@
   function switchToTrack(trackId) {
     state.activeTrackId = trackId;
     state.cues = [];
+    rebuildSnappedSecondCues();
     state.fallback = false;
     state.fallbackReason = null;
     state.primaryRetries = 0;
@@ -661,6 +665,7 @@
     clearSecondTimer();
     state.secondTrackId = id;
     state.secondCues = [];
+    state.snappedSecondCues = [];
     state.secondTimedOut = false;
     if (!id) {
       state.secondState = 'none';
@@ -677,6 +682,12 @@
       onSecondSettled();
     }, SECOND_TRACK_TIMEOUT_MS);
     return true;
+  }
+
+  function rebuildSnappedSecondCues() {
+    state.snappedSecondCues = state.cues.length && state.secondCues.length
+      ? MS.snapSecondCues(state.cues, state.secondCues)
+      : state.secondCues;
   }
 
   function onSecondSettled() {
@@ -1316,6 +1327,15 @@
     }
   }
 
+  // Whether the overlay expects a second-language line beneath the upper line,
+  // so render() reserves space for it whenever the upper line shows alone.
+  function expectsSecondLine() {
+    if (!mergedLayout()) return false;
+    if (settings.mode === 'netflix') return state.secondState === 'ready';
+    if (settings.mode === 'translate') return state.status !== 'error' && state.status !== 'passthrough';
+    return false;
+  }
+
   // frame: { top, bottom, segments?, second? } — `top` is the upper line
   // (the original in merged layouts), `bottom` the lower one; `segments`
   // renders `bottom` with glosses; `second`: `bottom` is the second language,
@@ -1331,11 +1351,13 @@
     // the two tracks have their own timings, and the Chinese line would
     // change size halfway through whenever its cue outlasts the English one.
     const twoLines = !!frame.bottom && !!frame.second;
+    const reserveSecond = !hint && !!frame.top && !frame.bottom && !!frame.second && expectsSecondLine();
     const segKey = frame.segments ? JSON.stringify(frame.segments) : '';
-    const key = frame.top + '\u0001' + frame.bottom + '\u0001' + segKey + '\u0001' + hint + '\u0001' + twoLines;
+    const key = frame.top + '\u0001' + frame.bottom + '\u0001' + segKey + '\u0001' + hint + '\u0001' + twoLines + '\u0001' + reserveSecond;
     if (state.lastRenderedKey === key) return;
     state.lastRenderedKey = key;
     overlay.classList.toggle('multisub-two-lines', twoLines);
+    overlay.classList.toggle('multisub-reserve-second', reserveSecond);
     setLines(overlayOriginal, frame.top);
     if (frame.segments) setAnnotatedLines(overlayText, frame.segments);
     else setLines(overlayText, frame.bottom);
@@ -1355,10 +1377,11 @@
     const idx = MS.findCueIndex(state.cues, t);
     const original = idx >= 0 ? state.cues[idx].text || '' : '';
     if (mode === 'netflix') {
-      // Separate timelines: Netflix often splits lines differently per
-      // language, and aligning would drop or merge some of them.
-      const j = state.secondState === 'ready' ? MS.findCueIndex(state.secondCues, t) : -1;
-      return { top: merged ? original : '', bottom: j >= 0 ? state.secondCues[j].text || '' : '', second: true };
+      // Paired boundaries within SNAP_MAX_DELTA_SEC are snapped to the primary
+      // cue so both lines appear and disappear together; larger differences
+      // keep their own timings so nothing is dropped or merged.
+      const j = state.secondState === 'ready' ? MS.findCueIndex(state.snappedSecondCues, t) : -1;
+      return { top: merged ? original : '', bottom: j >= 0 ? state.snappedSecondCues[j].text || '' : '', second: true };
     }
     if (state.status === 'passthrough') return { top: '', bottom: merged ? original : '' };
     if (mode === 'translate') {
@@ -1608,7 +1631,29 @@
     render(state.fallback ? fallbackFrame() : cueFrame(t));
   }
 
+  let rafId = null;
+
+  function renderSyncFrame() {
+    if (torn || !state.urlMovieId || !overlay || !settings.enabled || waitingForAppPrefs()) return;
+    const video = getVideo();
+    if (!video) return;
+    const t = video.currentTime;
+    detectSeek(t);
+    render(state.fallback ? fallbackFrame() : cueFrame(t));
+  }
+
+  function scheduleRaf() {
+    if (torn || typeof requestAnimationFrame !== 'function') return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      if (torn) return;
+      if (state.urlMovieId) renderSyncFrame();
+      scheduleRaf();
+    });
+  }
+
   setInterval(tick, 100);
+  scheduleRaf();
 
   // ===========================================================================
   // 10. Navigation (Netflix is a single-page app)
@@ -1650,6 +1695,7 @@
     state.secondTrackId = null;
     state.secondState = 'unknown';
     state.secondCues = [];
+    state.snappedSecondCues = [];
     state.secondTimedOut = false;
     resetItems(null);
     state.kept.clear(); // another episode
@@ -2036,6 +2082,10 @@
     for (const id of liveIntervals) globalThis.clearInterval(id);
     liveTimeouts.clear();
     liveIntervals.clear();
+    if (rafId != null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
     // Closing the port cancels this tab's job in background.js (when the
     // context is still there to hear it).
     try { stopJob(); } catch (e) { /* port already gone */ }
