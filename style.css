@@ -233,6 +233,7 @@ a { color: inherit; text-decoration: none; }
 }
 .steps a { color: var(--brand-hi); }
 .steps a:hover { text-decoration: underline; }
+.steps code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; color: var(--text); background: rgba(255, 255, 255, 0.08); padding: 2px 8px; border-radius: 5px; display: inline-block; margin-top: 8px; overflow-wrap: anywhere; }
 
 /* Why Safari */
 .center-col { text-align: center; }
