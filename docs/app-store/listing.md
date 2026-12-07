@@ -40,7 +40,7 @@ Netflix 沒提供你要的語言時，改由 AI 翻譯原文字幕，支援 12 �
 畫面上只留原文字幕，依你設定的程度（初級到高級），只在比較難的單字和片語後面加上簡短的意思。意思貼合這一句的劇情，Netflix 有官方翻譯時還會對照官方用詞，不會硬套字典讓你卡住。
 
 其他功能：
-• 生詞本：在選單按「整理本集單字」，App 會在背景讀整集的英文字幕，挑出值得學的單字和片語，依 CEFR 分級整理，附上解釋、翻譯和例句。可以邊整理邊看，之後隨時回來複習
+• 生詞本：在選單按「整理本集單字」，App 會在背景讀整集的英文字幕，挑出值得學的單字和片語，依 CEFR 分級整理，附上解釋、翻譯和例句。可以邊整理邊看，之後隨時回來複習。單字和例句都能播放發音，可以選美式或英式
 • 字幕樣式：字級、位置、顏色、外框、字型都能調，也能直接在影片上拖曳位置
 • 從目前播放的位置開始處理，跳轉後會優先處理你正在看的段落
 • 翻譯結果會保存，重看同一集不必重新處理
@@ -55,11 +55,10 @@ Netflix 沒提供你要的語言時，改由 AI 翻譯原文字幕，支援 12 �
 
 MultiSub 是非官方的社群開源專案，與 Netflix 沒有任何關聯，也未經 Netflix 背書或贊助。Netflix 是 Netflix, Inc. 的商標。
 
-**新功能**（第一版不需要填）：
-• 新增三種字幕模式：Netflix 雙語字幕、AI 翻譯、生字標註
-• 可以使用自己的 API Key（Anthropic、OpenAI、OpenRouter、Google Gemini）
-• 第一次使用的引導流程，設定一次就記住
-• 改善字幕載入的穩定性
+**新功能**（每一版都要換成這一版的內容，目前是 1.2.0）：
+• 生詞本可以聽發音：每個單字旁邊多了喇叭按鈕，點一下就唸出來。選一個單字後，下方的卡片也能播放單字和例句
+• 在生詞本工具列可以切換美式或英式發音，選過會記住
+• 發音用 macOS 內建的語音，離線就能用，不需要 API Key
 
 ## English
 
@@ -89,7 +88,7 @@ When Netflix doesn't offer your language, MultiSub translates the original subti
 Keeps only the original subtitle on screen and adds a short meaning after the words and phrases that are likely new at your level (beginner to advanced). Meanings fit the scene, and when Netflix has an official translation in your language they follow its wording, so you get the sense used there rather than a dictionary guess.
 
 Also included:
-• Vocabulary list: click "Organize this episode's words" and the app picks out the words and phrases worth learning from the episode's English subtitles and sorts them by CEFR level in the background, with definitions, translations and example sentences
+• Vocabulary list: click "Organize this episode's words" and the app picks out the words and phrases worth learning from the episode's English subtitles and sorts them by CEFR level in the background, with definitions, translations and example sentences, and you can listen to each word and example in a US or UK voice
 • Subtitle styling: size, position, colors, outline and font, or drag the subtitle into place on the video
 • Starts from where you are watching and jumps ahead with you when you skip
 • Results are saved, so rewatching an episode is instant
