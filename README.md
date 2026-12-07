@@ -56,7 +56,7 @@
 
 ## 安裝
 
-- **Mac App Store**：審核中，通過後會放上連結。
+- **Mac App Store**：[MultiSub 雙語字幕](https://apps.apple.com/app/id6835382492)
 - **Homebrew**：
 
   ```bash
