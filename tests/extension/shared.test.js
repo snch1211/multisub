@@ -18,7 +18,7 @@ function test(name, fn) {
 test('MS is frozen and has the documented surface', () => {
   assert.ok(Object.isFrozen(MS));
   for (const k of ['DEFAULT_STYLES', 'DEFAULT_SETTINGS', 'LANGUAGES', 'MODES', 'LEVELS', 'normalizeBcp47',
-    'alignCues', 'chunkCues', 'translateKey', 'glossaryKey', 'annotateKey', 'mergeSettings', 'ERROR_TEXT', 'matchAnnotations',
+    'alignCues', 'SNAP_MAX_DELTA_SEC', 'snapSecondCues', 'chunkCues', 'translateKey', 'glossaryKey', 'annotateKey', 'mergeSettings', 'ERROR_TEXT', 'matchAnnotations',
     'DEFAULT_MODE', 'FALLBACK_TARGET_LANG', 'supportedLanguageFor', 'defaultTargetLang', 'storedSettings']) {
     assert.ok(k in MS, k);
   }
@@ -81,6 +81,82 @@ test('alignCues: overlaps, many-to-one, gaps', () => {
     [{ start: 0, end: 2, text: 'XY' }])), ['XY', 'XY']);
   // touching but not overlapping intervals don't match
   assert.deepEqual(j(MS.alignCues([{ start: 0, end: 1, text: 'x' }], [{ start: 1, end: 2, text: 'Y' }])), [null]);
+});
+
+test('snapSecondCues: boundary snapping, splits, large diffs, non-overlap, immutability', () => {
+  // 1-to-1 cues with second starting earlier/later and ending earlier/later within 0.6s
+  const primary = [
+    { start: 1.0, end: 3.0, text: 'en 1' },
+    { start: 4.0, end: 6.0, text: 'en 2' }
+  ];
+  const second = [
+    { start: 0.75, end: 3.3, text: 'zh 1' },
+    { start: 4.25, end: 5.7, text: 'zh 2' }
+  ];
+  const pSnap = JSON.stringify(primary);
+  const sSnap = JSON.stringify(second);
+  const snapped = MS.snapSecondCues(primary, second);
+  assert.deepEqual(j(snapped), [
+    { start: 1.0, end: 3.0, text: 'zh 1' },
+    { start: 4.0, end: 6.0, text: 'zh 2' }
+  ]);
+  assert.equal(JSON.stringify(primary), pSnap, 'primary cues not mutated');
+  assert.equal(JSON.stringify(second), sSnap, 'second cues not mutated');
+
+  // Differences > 0.6s (e.g. 0.9s) stay unsnapped
+  const longDiff = MS.snapSecondCues(
+    [{ start: 0, end: 3.0, text: 'en' }],
+    [{ start: 0, end: 3.9, text: 'zh' }]
+  );
+  assert.deepEqual(j(longDiff), [{ start: 0, end: 3.9, text: 'zh' }]);
+
+  // 1-to-2 split: outer boundaries snap, internal split preserved
+  const oneToTwo = MS.snapSecondCues(
+    [{ start: 10.0, end: 15.0, text: 'long en' }],
+    [
+      { start: 9.8, end: 12.4, text: 'zh part 1' },
+      { start: 12.5, end: 15.3, text: 'zh part 2' }
+    ]
+  );
+  assert.deepEqual(j(oneToTwo), [
+    { start: 10.0, end: 12.4, text: 'zh part 1' },
+    { start: 12.5, end: 15.0, text: 'zh part 2' }
+  ]);
+
+  // 2-to-1 split: outer boundaries snap
+  const twoToOne = MS.snapSecondCues(
+    [
+      { start: 20.0, end: 22.0, text: 'en 1' },
+      { start: 22.1, end: 24.5, text: 'en 2' }
+    ],
+    [{ start: 19.7, end: 24.8, text: 'zh combined' }]
+  );
+  assert.deepEqual(j(twoToOne), [{ start: 20.0, end: 24.5, text: 'zh combined' }]);
+
+  // Independent cue in a gap (zero overlap) is untouched
+  const gapCue = MS.snapSecondCues(
+    [{ start: 1.0, end: 2.0, text: 'en' }],
+    [{ start: 5.0, end: 6.5, text: 'sign' }]
+  );
+  assert.deepEqual(j(gapCue), [{ start: 5.0, end: 6.5, text: 'sign' }]);
+
+  // Consecutive non-overlapping second cues never become overlapping after snapping
+  const nonOverlap = MS.snapSecondCues(
+    [
+      { start: 1.0, end: 2.5, text: 'en 1' },
+      { start: 2.2, end: 4.0, text: 'en 2' }
+    ],
+    [
+      { start: 1.0, end: 2.1, text: 'zh 1' },
+      { start: 2.15, end: 4.0, text: 'zh 2' }
+    ]
+  );
+  assert.ok(nonOverlap[0].end <= nonOverlap[1].start, 'no new overlap introduced');
+  assert.ok(nonOverlap[0].start <= nonOverlap[1].start, 'monotonic start preserved');
+
+  // Empty inputs
+  assert.deepEqual(j(MS.snapSecondCues(primary, [])), []);
+  assert.deepEqual(j(MS.snapSecondCues([], second)), second);
 });
 
 test('chunkCues: max size, min size, gaps', () => {

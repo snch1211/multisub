@@ -60,6 +60,19 @@
   font-size: calc(2.4vw * var(--multisub-font-scale, 1) * var(--multisub-second-scale, 0.8));
 }
 
+/* Keeps the upper (original) line from dropping down and bouncing back up
+   when the second-language line temporarily has no cue (e.g. a cue whose
+   timing differs by more than the snap window, or an AI translation still
+   arriving). */
+#multisub-overlay.multisub-reserve-second::after {
+  content: "\00A0";
+  display: block;
+  visibility: hidden;
+  padding: 0.08em 0.45em;
+  font-size: calc(2.4vw * var(--multisub-font-scale, 1) * var(--multisub-second-scale, 0.8));
+  line-height: 1.2;
+}
+
 #multisub-text .ms-line, #multisub-original .ms-line {
   line-height: 1.2;
 }

@@ -244,13 +244,13 @@ actor Translator {
                     // Removed or left incomplete since the check above.
                     throw TranslatorError.modelNotDownloaded
                 }
-                // The configuration keeps the repo id (not a directory) so
-                // the model is still named by it, e.g. for mlx-swift-lm's
-                // per-model conventions.
+                // Look up the registry configuration so known models (such as
+                // Gemma 4's `extraEOSTokens: ["<turn|>"]`) keep their stop
+                // tokens; unknown IDs fall back to `ModelConfiguration(id:)`.
                 return try await LLMModelFactory.shared.loadContainer(
                     from: source,
                     using: TransformersTokenizerLoader(),
-                    configuration: ModelConfiguration(id: modelID)
+                    configuration: LLMRegistry.shared.configuration(id: modelID)
                 ) { prog in
                     progress?(prog.fractionCompleted)
                 }

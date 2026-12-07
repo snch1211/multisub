@@ -227,6 +227,75 @@
     return result;
   }
 
+  // Maximum boundary drift (seconds) between an overlapping primary cue and
+  // a second-language cue that snapSecondCues aligns to the primary cue.
+  const SNAP_MAX_DELTA_SEC = 0.6;
+
+  // Snaps each second-language cue's start/end to an overlapping primary cue
+  // when they differ by at most `maxDeltaSec`, so paired lines appear and
+  // disappear together in netflix mode without dropping or merging cues.
+  // Never mutates its inputs.
+  function snapSecondCues(primaryCues, secondCues, maxDeltaSec) {
+    const second = Array.isArray(secondCues) ? secondCues : [];
+    if (!second.length) return [];
+    const primary = Array.isArray(primaryCues) ? primaryCues : [];
+    if (!primary.length) return second.map((s) => Object.assign({}, s));
+    const limit = maxDeltaSec == null ? SNAP_MAX_DELTA_SEC : maxDeltaSec;
+    const pMaxEnds = maxEnds(primary);
+    const out = [];
+    let pIdx = 0;
+
+    for (let i = 0; i < second.length; i++) {
+      const s = second[i];
+      while (pIdx < primary.length && pMaxEnds[pIdx] <= s.start) pIdx++;
+      let bestStart = null;
+      let bestStartDelta = Infinity;
+      let bestEnd = null;
+      let bestEndDelta = Infinity;
+      for (let k = pIdx; k < primary.length; k++) {
+        const p = primary[k];
+        if (p.start >= s.end) break;
+        const overlap = Math.min(p.end, s.end) - Math.max(p.start, s.start);
+        if (overlap <= 0) continue;
+        const sd = Math.abs(p.start - s.start);
+        if (sd <= limit && sd < bestStartDelta) {
+          bestStartDelta = sd;
+          bestStart = p.start;
+        }
+        const ed = Math.abs(p.end - s.end);
+        if (ed <= limit && ed < bestEndDelta) {
+          bestEndDelta = ed;
+          bestEnd = p.end;
+        }
+      }
+      let start = bestStart !== null ? bestStart : s.start;
+      let end = bestEnd !== null ? bestEnd : s.end;
+      if (end <= start) {
+        start = s.start;
+        end = s.end;
+      }
+      out.push(Object.assign({}, s, { start: start, end: end }));
+    }
+
+    // Preserve monotonic start order and prevent consecutive cues that didn't
+    // overlap originally from overlapping after snapping.
+    for (let j = 1; j < out.length; j++) {
+      if (out[j].start < out[j - 1].start) {
+        out[j].start = Math.max(second[j].start, out[j - 1].start);
+        if (out[j].end <= out[j].start) out[j].end = Math.max(second[j].end, out[j].start + 0.05);
+      }
+      if (second[j - 1].end <= second[j].start + 0.001 && out[j - 1].end > out[j].start) {
+        if (out[j].start > out[j - 1].start) {
+          out[j - 1].end = out[j].start;
+        } else {
+          out[j].start = Math.max(second[j].start, out[j - 1].end);
+          if (out[j].end <= out[j].start) out[j].end = Math.max(second[j].end, out[j].start + 0.05);
+        }
+      }
+    }
+    return out;
+  }
+
   // Splits cue indices into scene-sized chunks for annotate requests:
   // consecutive cues, at most maxSize per chunk, cut early at a pause longer
   // than gapSec once the chunk already holds minSize cues. Cutting at pauses
@@ -567,6 +636,8 @@
     defaultTargetLang: defaultTargetLang,
     modeById: modeById,
     alignCues: alignCues,
+    SNAP_MAX_DELTA_SEC: SNAP_MAX_DELTA_SEC,
+    snapSecondCues: snapSecondCues,
     chunkCues: chunkCues,
     fixedChunks: fixedChunks,
     orderChunks: orderChunks,
