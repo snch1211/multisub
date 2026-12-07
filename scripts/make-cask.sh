@@ -18,13 +18,13 @@ BUILD_DIR="$REPO_DIR/build"
 APP="$BUILD_DIR/MultiSub.app"
 RELEASE_REPO="${RELEASE_REPO:-ncchen99/Multisub}"   # same repo as UpdateChecker.swift
 
-[ -d "$APP" ] || { echo "✗ 找不到 $APP，請先執行 ./deploy.sh --release"; exit 1; }
+[ -d "$APP" ] || { echo "✗ 找不到 ${APP}，請先執行 ./deploy.sh --release"; exit 1; }
 VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
 SIGN_INFO="$(codesign -dvv "$APP" 2>&1 || true)"
 TEAM_ID="$(awk -F= '/^TeamIdentifier=/{print $2; exit}' <<<"$SIGN_INFO")"
 SHA_FILE="$BUILD_DIR/MultiSub-$VER.dmg.sha256"
-[ -f "$SHA_FILE" ] || { echo "✗ 找不到 $SHA_FILE，請先執行 ./scripts/make-dmg.sh"; exit 1; }
+[ -f "$SHA_FILE" ] || { echo "✗ 找不到 ${SHA_FILE}，請先執行 ./scripts/make-dmg.sh"; exit 1; }
 SHA="$(awk '{print $1}' "$SHA_FILE")"
 
 # A cask must point at a DMG Gatekeeper accepts; refuse a NOTARIZE=0 test DMG.
@@ -68,6 +68,6 @@ cask "multisub" do
 end
 EOF
 
-echo "完成 ✓  $OUT（$VER）"
+echo "完成 ✓  ${OUT}（${VER}）"
 echo "DMG 上傳到 https://github.com/$RELEASE_REPO/releases/tag/v$VER 之後，"
 echo "把這個檔案複製到 tap repo 的 Casks/multisub.rb 再 push。"
