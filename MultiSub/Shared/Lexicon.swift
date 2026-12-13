@@ -69,6 +69,34 @@ enum Lexicon {
         stopwords.contains(word.lowercased())
     }
 
+    /// Spoken forms and interjections subtitles write out ("gonna", "whoa").
+    /// Not words a learner looks up, but long enough to pass for rare words.
+    static let informal: Set<String> = [
+        "gonna", "wanna", "gotta", "kinda", "sorta", "outta", "lotta", "lemme", "gimme",
+        "dunno", "alright", "gotcha", "betcha", "whatcha", "cuz",
+        "whoa", "yeah", "yep", "yup", "nope", "okay", "ok", "huh", "hmm", "uh",
+        "um", "oops", "whoops", "wow", "ooh", "aww", "yay", "yikes", "ugh", "shh",
+        "damn", "dammit", "goddamn", "jeez", "geez", "hey", "hello", "hiya", "bye",
+        "mommy", "daddy", "mama", "papa", "grandma", "grandpa", "buddy", "dude", "yo",
+        "nah", "aye", "ya", "ain", "em",
+    ]
+
+    static func isInformal(_ word: String) -> Bool {
+        informal.contains(word.lowercased())
+    }
+
+    /// "Ahhhh", "Nooooo", "Shhhh": a letter three times in a row is drawn-out
+    /// speech, never an English word.
+    static func isElongated(_ word: String) -> Bool {
+        var run = 1
+        var previous: Character?
+        for c in word.lowercased() {
+            if c == previous, c.isLetter { run += 1; if run >= 3 { return true } } else { run = 1 }
+            previous = c
+        }
+        return false
+    }
+
     // MARK: - Morphology
 
     /// Possible dictionary forms of an inflected word, most likely first.
@@ -89,6 +117,9 @@ enum Lexicon {
 
         if let base = irregular[w] { add(base) }
 
+        if w.hasSuffix("ying"), w.count > 4 { add(drop(4) + "ie") } // lying → lie
+        if w.hasSuffix("ves"), w.count > 4 { add(drop(3) + "f"); add(drop(3) + "fe") } // wolves → wolf
+
         if w.hasSuffix("ies"), w.count > 4 { add(drop(3) + "y") }
         if w.hasSuffix("ied"), w.count > 4 { add(drop(3) + "y") }
         if w.hasSuffix("es"), w.count > 3 { add(drop(2)); add(drop(1)) }
@@ -105,6 +136,7 @@ enum Lexicon {
         }
         if w.hasSuffix("ily"), w.count > 5 { add(drop(3) + "y") }
         if w.hasSuffix("ally"), w.count > 6 { add(drop(4)) }
+        if w.hasSuffix("bly"), w.count > 4 { add(drop(1) + "e") } // terribly → terrible
         if w.hasSuffix("ly"), w.count > 4 { add(drop(2)) }
         if w.hasSuffix("ier"), w.count > 4 { add(drop(3) + "y") }
         if w.hasSuffix("er"), w.count > 4 {
@@ -125,9 +157,19 @@ enum Lexicon {
     /// easiest dictionary form found for it. Picking the easiest keeps
     /// annotate conservative: a wrong guess hides a gloss instead of adding a
     /// distracting one.
+    ///
+    /// A word the irregular table knows gets the easier of its own level and
+    /// its base form's: "found" is listed as B2 ("found a company"), but in a
+    /// subtitle it is nearly always the past of "find".
     static func cefrLevel(for word: String) -> String? {
         let w = word.lowercased()
-        if let level = cefrWordlist[w] { return level }
+        if let level = cefrWordlist[w] {
+            if let baseWord = irregular[w], let base = cefrWordlist[baseWord],
+               let rb = rank(of: base), rb < (rank(of: level) ?? Int.max) {
+                return base
+            }
+            return level
+        }
         return lemmaCandidates(w)
             .compactMap { cefrWordlist[$0] }
             .min { (rank(of: $0) ?? 99) < (rank(of: $1) ?? 99) }
@@ -140,8 +182,11 @@ enum Lexicon {
     /// listed at all and long enough (≥ 5 letters) to look rare. Skips
     /// speaker tags and sound cues in [...] or (...), contractions, tokens
     /// with digits, ALL-CAPS shouting/tags, capitalised words mid-sentence
-    /// (names) and stopwords. Returned as written in the line, first
-    /// occurrence only.
+    /// (names), stopwords, spoken forms and interjections ("gonna", "whoa"),
+    /// drawn-out words ("Nooooo"), and a capitalised word at a sentence start
+    /// that no list knows and the line never writes in lower case
+    /// ("Michael, I…"): almost always a name, too. Returned as written in the
+    /// line, first occurrence only.
     static func candidates(in line: String, learnerLevel: String) -> [String] {
         let learnerRank = rank(of: learnerLevel) ?? rank(of: "B1")!
         let text = bracketed.stringByReplacingMatches(
@@ -150,8 +195,14 @@ enum Lexicon {
         var result: [String] = []
         var seen = Set<String>()
         var previousEnd = 0
+        let matches = token.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        var lowerInLine = Set<String>()
+        for match in matches {
+            let w = ns.substring(with: match.range)
+            if w.first?.isUppercase != true { lowerInLine.insert(w.lowercased()) }
+        }
 
-        for match in token.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+        for match in matches {
             let gap = ns.substring(with: NSRange(location: previousEnd, length: match.range.location - previousEnd))
             let atSentenceStart = previousEnd == 0 || startsSentence(afterGap: gap)
             previousEnd = match.range.location + match.range.length
@@ -162,15 +213,37 @@ enum Lexicon {
             if word.count >= 2, word == word.uppercased() { continue }
             if !atSentenceStart, word.first?.isUppercase == true { continue }
             let lower = word.lowercased()
-            guard !isStopword(lower), seen.insert(lower).inserted else { continue }
+            guard !isStopword(lower), !isInformal(lower), !isElongated(lower),
+                  seen.insert(lower).inserted else { continue }
 
             if let level = cefrLevel(for: lower) {
                 if let r = rank(of: level), r > learnerRank { result.append(word) }
-            } else if lower.count >= 5 {
+            } else if lower.count >= 5, !(word.first?.isUppercase == true && !lowerInLine.contains(lower)) {
                 result.append(word)
             }
         }
         return result
+    }
+
+    /// True when a single word the model picked to gloss is one a learner at
+    /// `learnerLevel` surely knows: a stopword, a spoken form or interjection,
+    /// or listed below their level ("leave" for B1). Phrases ("figure out")
+    /// and words no list knows are never "known": the model may have a reason.
+    static func isKnown(_ term: String, atLevel learnerLevel: String) -> Bool {
+        let t = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.unicodeScalars.allSatisfy({ CharacterSet.letters.contains($0) || CharacterSet.nonBaseCharacters.contains($0) }) else { return false }
+        let lower = t.lowercased()
+        if isStopword(lower) || isInformal(lower) { return true }
+        let learnerRank = rank(of: learnerLevel) ?? rank(of: "B1")!
+        guard let level = cefrLevel(for: lower), let r = rank(of: level) else { return false }
+        return r < learnerRank
+    }
+
+    /// Drops the glosses of words `isKnown(_:atLevel:)` calls known from the
+    /// model's picks (one array per line). A guardrail for when the model
+    /// doesn't fully follow "skip everyday words".
+    static func dropKnownPicks(_ annotations: [[Annotation]], learnerLevel: String) -> [[Annotation]] {
+        annotations.map { line in line.filter { !isKnown($0.term, atLevel: learnerLevel) } }
     }
 
     /// Sentence punctuation, or a line break that starts a new speaker
@@ -199,5 +272,18 @@ enum Lexicon {
         "spoke": "speak", "stole": "steal", "threw": "throw", "drove": "drive", "chose": "choose",
         "broke": "break", "wrote": "write", "froze": "freeze", "frozen": "freeze", "swore": "swear",
         "children": "child", "women": "woman", "people": "person", "teeth": "tooth",
+        // Past forms that are also listed as another, harder word ("found" is
+        // B2 as in "found a company"); cefrLevel(for:) takes the easier of the two.
+        "found": "find",
+        "arose": "arise", "arisen": "arise", "awoke": "wake", "became": "become",
+        "beaten": "beat", "bitten": "bite", "blown": "blow", "drank": "drink",
+        "forgave": "forgive", "forgiven": "forgive", "mistook": "mistake", "mistaken": "mistake",
+        "overcame": "overcome", "overheard": "overhear", "shook": "shake", "shone": "shine",
+        "slain": "slay", "stuck": "stick", "stung": "sting", "swung": "swing", "sprang": "spring",
+        "swollen": "swell", "undertook": "undertake", "withdrew": "withdraw", "withdrawn": "withdraw",
+        "woven": "weave", "misled": "mislead", "foresaw": "foresee", "foreseen": "foresee",
+        "lying": "lie", "dying": "die", "tying": "tie", "geese": "goose", "mice": "mouse",
+        "knives": "knife", "wives": "wife", "lives": "life", "leaves": "leaf", "wolves": "wolf",
+        "halves": "half", "shelves": "shelf", "thieves": "thief", "selves": "self",
     ]
 }

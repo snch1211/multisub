@@ -841,5 +841,42 @@ test("subtitle style: outlineStyle is soft or hard, anything else reads as soft"
     try expect(try decodeStyle(#"{"outlineStyle": "glow"}"#).outlineStyle, "soft")
 }
 
+// MARK: - Lexicon (word-level grading for annotate mode)
+
+Lexicon.resourceDirectory = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .appendingPathComponent("../../MultiSub/MultiSub/Resources")
+    .standardizedFileURL
+
+test("lexicon: the word lists load from the app's resources") {
+    try expect(Lexicon.cefrWordlist.isEmpty, false)
+    try expect(Lexicon.stopwords.isEmpty, false)
+}
+
+test("lexicon: irregular forms take the easier of their own level and their base's") {
+    try expect(Lexicon.cefrLevel(for: "found"), "A1")
+    try expect(Lexicon.cefrLevel(for: "thought"), "A1")
+    try expect(Lexicon.lemmaCandidates("lying").first, "lie")
+    try expect(Lexicon.lemmaCandidates("wolves").contains("wolf"), true)
+    try expect(Lexicon.lemmaCandidates("terribly").contains("terrible"), true)
+}
+
+test("lexicon: names at a sentence start, spoken forms and drawn-out words are not candidates") {
+    try expect(Lexicon.candidates(in: "Michael, I found it! It was lying under the couch.", learnerLevel: "B1"), [])
+    try expect(Lexicon.candidates(in: "I'm gonna tell her, okay? Gotta go.", learnerLevel: "B1"), [])
+    try expect(Lexicon.candidates(in: "Ahhhh! Nooooo!", learnerLevel: "B1"), [])
+    try expect(Lexicon.candidates(in: "Ominous, ominous sky.", learnerLevel: "B1"), ["Ominous"])
+    try expect(Lexicon.candidates(in: "They demanded a ransom.", learnerLevel: "B1"), ["ransom"])
+}
+
+test("lexicon: glosses for single words below the learner level are dropped, phrases kept") {
+    let anns = [[Annotation(term: "leave", gloss: "離開"), Annotation(term: "reluctant", gloss: "不情願")],
+                [Annotation(term: "figure out", gloss: "弄清楚")]]
+    try expect(Lexicon.dropKnownPicks(anns, learnerLevel: "B1"),
+               [[Annotation(term: "reluctant", gloss: "不情願")], [Annotation(term: "figure out", gloss: "弄清楚")]])
+    try expect(Lexicon.isKnown("gonna", atLevel: "B1"), true)
+    try expect(Lexicon.isKnown("ominous", atLevel: "C1"), false)
+}
+
 print("RESULT {\"passed\":\(passed),\"failed\":\(failed)}")
 exit(failed == 0 ? 0 : 1)

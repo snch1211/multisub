@@ -22,7 +22,7 @@ const HERE = __dirname;
 const SHARED = path.resolve(HERE, '../../MultiSub/Shared');
 // Paths.swift needs AppIdentity.swift; Config.swift needs CloudLLM.swift
 // (CloudProvider) and LanguageNames.swift.
-const SOURCES = ['AppIdentity.swift', 'CloudLLM.swift', 'Config.swift', 'HostedLLM.swift', 'LanguageNames.swift', 'Paths.swift', 'Prompts.swift']
+const SOURCES = ['AppIdentity.swift', 'CloudLLM.swift', 'Config.swift', 'HostedLLM.swift', 'LanguageNames.swift', 'Lexicon.swift', 'Paths.swift', 'Prompts.swift']
   .map((f) => path.join(SHARED, f))
   .concat(path.resolve(HERE, '../../MultiSub/MultiSub/StreamingDownloadDelegate.swift'));
 const OUT = path.join(HERE, '.build', 'checks');

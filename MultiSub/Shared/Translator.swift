@@ -602,6 +602,11 @@ actor Translator {
         let candidates: [[String]]? = LanguageNames.isEnglish(sourceLang)
             ? lines.map { Lexicon.candidates(in: $0, learnerLevel: level) }
             : nil
+        // English source: drop glosses for single words the word list puts
+        // below the learner's level (models over-annotate easy words like "leave").
+        func keepUseful(_ anns: [[Annotation]]) -> [[Annotation]] {
+            candidates != nil ? Lexicon.dropKnownPicks(anns, learnerLevel: level) : anns
+        }
         if case .hosted = engine {
             let raw = try await HostedLLM.shared.annotateLines(
                 movieId: try HostedLLM.requireValidMovieId(movieId),
@@ -615,7 +620,7 @@ actor Translator {
                 targetLang: targetLang,
                 level: level
             )
-            return Prompts.validateAnnotations(raw, lines: lines, targetLang: targetLang)
+            return keepUseful(Prompts.validateAnnotations(raw, lines: lines, targetLang: targetLang))
         }
         // Netflix track codes can be regional ("en-GB"); the prompt wants a name.
         // The DOM fallback may not know the track language at all.
@@ -643,7 +648,7 @@ actor Translator {
                 parsed = Prompts.parseAnnotations(retry, lineCount: lines.count)
             }
             guard let parsed else { return none }
-            return Prompts.validateAnnotations(parsed, lines: lines, targetLang: targetLang)
+            return keepUseful(Prompts.validateAnnotations(parsed, lines: lines, targetLang: targetLang))
         } catch let error as CloudLLMError where error.isRefusal {
             return none
         }
