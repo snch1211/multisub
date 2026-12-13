@@ -95,6 +95,25 @@ final class PronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate {
         synthesizer.stopSpeaking(at: .immediate)
     }
 
+    /// Name of the voice `language` is read in ("Ava (Premium)"), for the
+    /// 發音 menu. Nil when the system has no voice for it.
+    func voiceName(for language: String) -> String? {
+        voice(for: language)?.name
+    }
+
+    /// Whether `language` is read in a Premium or Enhanced voice. When it
+    /// isn't, the 發音 menu offers the System Settings pane to download one:
+    /// these are the voices that sound like Apple's own Translate app.
+    func hasNaturalVoice(for language: String) -> Bool {
+        guard let voice = voice(for: language) else { return false }
+        return voice.quality != .default
+    }
+
+    /// System Settings > Accessibility > Spoken Content, where Premium and
+    /// Enhanced voices are downloaded (System Voice > Manage Voices…).
+    static let spokenContentSettingsURL =
+        URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent")!
+
     /// The most natural voice installed for `language`: a Premium or
     /// Enhanced one if the user has downloaded any (System Settings >
     /// Accessibility > Spoken Content), otherwise the system's own default
@@ -112,9 +131,24 @@ final class PronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate {
                 return voice.voiceTraits.isDisjoint(with: [.isNoveltyVoice, .isPersonalVoice])
             }
             .max { $0.quality.rawValue < $1.quality.rawValue }
-        let chosen = upgraded ?? AVSpeechSynthesisVoice(language: language)
+        let chosen = upgraded ?? plainVoice(for: language)
         if let chosen { voiceCache[language] = chosen }
         return chosen
+    }
+
+    /// The system's own voice for `language`, unless that is a novelty or
+    /// personal voice; then the first ordinary voice for it.
+    private func plainVoice(for language: String) -> AVSpeechSynthesisVoice? {
+        let unwanted: AVSpeechSynthesisVoice.Traits = [.isNoveltyVoice, .isPersonalVoice]
+        if let system = AVSpeechSynthesisVoice(language: language),
+           system.voiceTraits.isDisjoint(with: unwanted) {
+            return system
+        }
+        let wanted = language.lowercased()
+        return AVSpeechSynthesisVoice.speechVoices().first { voice in
+            let code = voice.language.lowercased()
+            return (code == wanted || code.hasPrefix(wanted + "-")) && voice.voiceTraits.isDisjoint(with: unwanted)
+        } ?? AVSpeechSynthesisVoice(language: language)
     }
 
     // MARK: - AVSpeechSynthesizerDelegate

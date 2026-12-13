@@ -107,6 +107,7 @@ struct VocabularyView: View {
     @State private var expandedGroups = Set<String>()
 
     @State private var pronunciation = PronunciationPlayer()
+    @Environment(\.openURL) private var openURL
     @AppStorage(PronunciationPlayer.accentDefaultsKey) private var accent = PronunciationPlayer.Accent.american
 
     private var selectedMovieId: String? {
@@ -215,7 +216,16 @@ struct VocabularyView: View {
                 }
             }
             .pickerStyle(.inline)
-            Section("想要更自然的聲音，可以在「系統設定 > 輔助使用 > 朗讀內容 > 系統聲音」下載英文的「高品質」或「優質」聲音。") {}
+            Section {
+                if let name = pronunciation.voiceName(for: accent.rawValue) {
+                    Text("目前語音：\(name)")
+                }
+                if !pronunciation.hasNaturalVoice(for: accent.rawValue) {
+                    Button("下載更自然的聲音…") { openURL(PronunciationPlayer.spokenContentSettingsURL) }
+                }
+            } footer: {
+                Text("想要像 Apple 翻譯那樣自然的聲音，可以在「系統設定 > 輔助使用 > 朗讀內容 > 系統聲音 > 管理聲音」下載英文的「高品質」或「優質」聲音（例如 Ava、Zoe），下載後會自動換用。")
+            }
         }
         .help("發音")
     }
