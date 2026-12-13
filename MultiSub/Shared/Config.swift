@@ -19,6 +19,11 @@ struct SubtitleStyle: Codable, Equatable {
     var backgroundOpacity: Double = SubtitleStyle.defaultBackgroundOpacity
     var outlineEnabled: Bool = SubtitleStyle.defaultOutlineEnabled
     var outlineColor: String = SubtitleStyle.defaultOutlineColor
+    /// How the outline is drawn: "soft" (blurred layers that fade out, like
+    /// Netflix's own subtitles) or "hard" (a crisp 1px outline). The
+    /// extension's shared.js `outlineShadow()` turns it into CSS; anything
+    /// other than "hard" draws as "soft".
+    var outlineStyle: String = SubtitleStyle.defaultOutlineStyle
     /// Final CSS `font-family` value, stored verbatim — the app's font
     /// picker maps its few named options directly to complete CSS strings,
     /// so content.js never has to translate an id back into a value.
@@ -26,31 +31,80 @@ struct SubtitleStyle: Codable, Equatable {
     var lineHeight: Double = SubtitleStyle.defaultLineHeight
     var boldEnabled: Bool = SubtitleStyle.defaultBoldEnabled
 
+    // The default is Netflix's own look: no box, a soft outline. Keep in
+    // sync with DEFAULT_STYLES in extension/shared.js.
     static let defaultTextColor = "#ffffff"
     static let defaultBackgroundColor = "#000000"
-    static let defaultBackgroundOpacity = 0.5
+    static let defaultBackgroundOpacity = 0.0
     static let defaultOutlineEnabled = true
     static let defaultOutlineColor = "#000000"
+    static let defaultOutlineStyle = "soft"
     static let defaultFontFamily = "\"Netflix Sans\", \"Helvetica Neue\", \"PingFang TC\", \"Noto Sans TC\", sans-serif"
     static let defaultLineHeight = 1.35
     static let defaultBoldEnabled = false
 
+    static let outlineStyles = ["soft", "hard"]
+
+    /// The default every install had before `outlineStyle` existed: a
+    /// half-opaque box and a crisp outline. Only used to recognise a saved
+    /// style that is still exactly that, see `init(from:)`.
+    static let legacyDefaultBackgroundOpacity = 0.5
+
     init() {}
 
     enum CodingKeys: String, CodingKey {
-        case textColor, backgroundColor, backgroundOpacity, outlineEnabled, outlineColor, fontFamily, lineHeight, boldEnabled
+        case textColor, backgroundColor, backgroundOpacity, outlineEnabled, outlineColor, outlineStyle, fontFamily, lineHeight, boldEnabled
     }
 
+    /// Each missing field falls back to its default on its own.
+    ///
+    /// A style saved before `outlineStyle` existed has no such key. If it is
+    /// still the old default untouched, the user never chose it, so it moves
+    /// to the new default (no box, soft outline). Anything else was the
+    /// user's own choice: it keeps its box and gets the crisp outline it was
+    /// drawn with ("hard").
     init(from decoder: Swift.Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        textColor = try container.decodeIfPresent(String.self, forKey: .textColor) ?? Self.defaultTextColor
-        backgroundColor = try container.decodeIfPresent(String.self, forKey: .backgroundColor) ?? Self.defaultBackgroundColor
-        backgroundOpacity = try container.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? Self.defaultBackgroundOpacity
-        outlineEnabled = try container.decodeIfPresent(Bool.self, forKey: .outlineEnabled) ?? Self.defaultOutlineEnabled
-        outlineColor = try container.decodeIfPresent(String.self, forKey: .outlineColor) ?? Self.defaultOutlineColor
-        fontFamily = try container.decodeIfPresent(String.self, forKey: .fontFamily) ?? Self.defaultFontFamily
-        lineHeight = try container.decodeIfPresent(Double.self, forKey: .lineHeight) ?? Self.defaultLineHeight
-        boldEnabled = try container.decodeIfPresent(Bool.self, forKey: .boldEnabled) ?? Self.defaultBoldEnabled
+        let savedTextColor = try container.decodeIfPresent(String.self, forKey: .textColor)
+        let savedBackgroundColor = try container.decodeIfPresent(String.self, forKey: .backgroundColor)
+        let savedBackgroundOpacity = try container.decodeIfPresent(Double.self, forKey: .backgroundOpacity)
+        let savedOutlineEnabled = try container.decodeIfPresent(Bool.self, forKey: .outlineEnabled)
+        let savedOutlineColor = try container.decodeIfPresent(String.self, forKey: .outlineColor)
+        let savedOutlineStyle = try container.decodeIfPresent(String.self, forKey: .outlineStyle)
+        let savedFontFamily = try container.decodeIfPresent(String.self, forKey: .fontFamily)
+        let savedLineHeight = try container.decodeIfPresent(Double.self, forKey: .lineHeight)
+        let savedBoldEnabled = try container.decodeIfPresent(Bool.self, forKey: .boldEnabled)
+
+        textColor = savedTextColor ?? Self.defaultTextColor
+        backgroundColor = savedBackgroundColor ?? Self.defaultBackgroundColor
+        backgroundOpacity = savedBackgroundOpacity ?? Self.defaultBackgroundOpacity
+        outlineEnabled = savedOutlineEnabled ?? Self.defaultOutlineEnabled
+        outlineColor = savedOutlineColor ?? Self.defaultOutlineColor
+        fontFamily = savedFontFamily ?? Self.defaultFontFamily
+        lineHeight = savedLineHeight ?? Self.defaultLineHeight
+        boldEnabled = savedBoldEnabled ?? Self.defaultBoldEnabled
+
+        if let savedOutlineStyle {
+            outlineStyle = Self.outlineStyles.contains(savedOutlineStyle) ? savedOutlineStyle : Self.defaultOutlineStyle
+            return
+        }
+        outlineStyle = Self.defaultOutlineStyle
+        let savedAnything = [savedTextColor, savedBackgroundColor, savedOutlineColor, savedFontFamily].contains { $0 != nil }
+            || savedBackgroundOpacity != nil || savedOutlineEnabled != nil || savedLineHeight != nil || savedBoldEnabled != nil
+        guard savedAnything else { return }
+        let untouched = textColor.lowercased() == Self.defaultTextColor
+            && backgroundColor.lowercased() == Self.defaultBackgroundColor
+            && abs((savedBackgroundOpacity ?? Self.legacyDefaultBackgroundOpacity) - Self.legacyDefaultBackgroundOpacity) < 0.001
+            && outlineEnabled == Self.defaultOutlineEnabled
+            && outlineColor.lowercased() == Self.defaultOutlineColor
+            && fontFamily == Self.defaultFontFamily
+            && abs(lineHeight - Self.defaultLineHeight) < 0.001
+            && boldEnabled == Self.defaultBoldEnabled
+        if untouched {
+            backgroundOpacity = Self.defaultBackgroundOpacity
+        } else {
+            outlineStyle = "hard"
+        }
     }
 }
 

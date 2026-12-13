@@ -13,16 +13,53 @@
   // config.json (MultiSubConfig.styles, delivered on every native `ping`);
   // these defaults only apply before the app has ever sent anything, and
   // must stay in sync with SubtitleStyle in Shared/Config.swift.
+  //
+  // The default is Netflix's own look: no box behind the text, and a soft
+  // outline that fades out (outlineStyle 'soft', see outlineShadow()). The
+  // boxed look with a crisp 1px outline is the 經典雙語 preset
+  // (outlineStyle 'hard').
   const DEFAULT_STYLES = Object.freeze({
     textColor: '#ffffff',
     backgroundColor: '#000000',
-    backgroundOpacity: 0.5,
+    backgroundOpacity: 0,
     outlineEnabled: true,
     outlineColor: '#000000',
+    outlineStyle: 'soft',
     fontFamily: '"Netflix Sans", "Helvetica Neue", "PingFang TC", "Noto Sans TC", sans-serif',
     lineHeight: 1.35,
     boldEnabled: false
   });
+
+  // How an outline is drawn: 'soft' (blurred, Netflix-like) or 'hard'.
+  const OUTLINE_STYLES = Object.freeze(['soft', 'hard']);
+
+  function rgbTriplet(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+    const n = m ? parseInt(m[1], 16) : 0;
+    return ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255);
+  }
+
+  // The outline as a CSS text-shadow (there's no reliable cross-engine
+  // text-stroke), or 'none' when switched off.
+  //  - 'soft': stacked blurred shadows in em, so they scale with the text:
+  //    a tight, nearly opaque one for an edge that reads on bright scenes,
+  //    then wider, fainter ones that fade out like Netflix's own subtitles.
+  //    SubtitleStylesView.swift's preview draws the same layers.
+  //  - 'hard': a crisp 1px outline in four directions.
+  // Anything else counts as 'soft'.
+  function outlineShadow(enabled, color, style) {
+    if (!enabled) return 'none';
+    if (style === 'hard') {
+      return ['-1px -1px 0 ', '1px -1px 0 ', '-1px 1px 0 ', '1px 1px 0 '].map((o) => o + color).join(', ');
+    }
+    const rgb = rgbTriplet(color);
+    return [
+      '0 0 0.04em rgba(' + rgb + ', 0.95)',
+      '0 0 0.09em rgba(' + rgb + ', 0.85)',
+      '0 0.03em 0.18em rgba(' + rgb + ', 0.7)',
+      '0 0 0.35em rgba(' + rgb + ', 0.45)'
+    ].join(', ');
+  }
 
   // `name` is the language's name in Traditional Chinese, for sentences such
   // as 「這部片沒有 Netflix 官方的日文字幕」; `label` is what the pickers show.
@@ -619,6 +656,8 @@
 
   root.MS = Object.freeze({
     DEFAULT_STYLES: DEFAULT_STYLES,
+    OUTLINE_STYLES: OUTLINE_STYLES,
+    outlineShadow: outlineShadow,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     DEFAULT_MODE: DEFAULT_MODE,
     FALLBACK_TARGET_LANG: FALLBACK_TARGET_LANG,

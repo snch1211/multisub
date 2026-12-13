@@ -39,13 +39,13 @@
   /* The style is user-adjustable from the app (MultiSubConfig.styles);
      content.js sets these variables in applySettingsToOverlay(). Both lines
      share every variable so the stacked merged layout reads as one style. */
-  background: var(--multisub-bg, rgba(0, 0, 0, 0.5));
+  background: var(--multisub-bg, transparent);
   color: var(--multisub-color, #fff);
   font-family: var(--multisub-font, "Netflix Sans", "Helvetica Neue", "PingFang TC", "Noto Sans TC", sans-serif);
   font-size: calc(2.4vw * var(--multisub-font-scale, 1));
   font-weight: var(--multisub-font-weight, normal);
   text-align: center;
-  text-shadow: var(--multisub-outline, 0 0 4px rgba(0, 0, 0, 0.9));
+  text-shadow: var(--multisub-outline, 0 0 0.04em rgba(0, 0, 0, 0.95), 0 0 0.3em rgba(0, 0, 0, 0.5));
 }
 
 /* The second-language line (#multisub-text under the original, ours or
@@ -92,9 +92,10 @@
 
 /* Annotate mode: a term in the original line gets a quiet dotted underline
    in its own colour, followed by the gloss in a smaller accent-coloured span.
-   The gloss keeps the line's outline (a blur-free text-shadow, see
-   content.js's outlineShadow()), since a blurred shadow smears glyphs this
-   small. */
+   The gloss sets the line's outline (shared.js's outlineShadow()) again
+   instead of inheriting it: the soft outline is in em, and an inherited
+   text-shadow keeps the lengths worked out at the line's larger size, which
+   would smear glyphs this small. */
 .ms-term {
   color: inherit;
   text-decoration-line: underline;
@@ -105,6 +106,7 @@
 }
 
 .ms-gloss {
+  text-shadow: var(--multisub-outline, none);
   margin-left: 0.18em;
   font-size: 0.72em;
   font-weight: 500;

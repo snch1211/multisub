@@ -2,7 +2,7 @@
 //  SubtitleStylesView.swift
 //  MultiSub
 //
-//  字幕外觀: live preview, 4 one-click minimalist presets, and a collapsed
+//  字幕外觀: live preview, 5 one-click minimalist presets, and a collapsed
 //  DisclosureGroup for fine-grained customization.
 //
 
@@ -29,10 +29,21 @@ struct SubtitleStylesView: View {
 
     private static let presets: [StylePreset] = [
         StylePreset(
+            id: "netflix",
+            title: "Netflix 原生",
+            subtitle: "無底色柔和陰影",
+            style: SubtitleStyle()
+        ),
+        StylePreset(
             id: "classic",
             title: "經典雙語",
             subtitle: "半透明黑底白字",
-            style: SubtitleStyle()
+            style: {
+                var s = SubtitleStyle()
+                s.backgroundOpacity = 0.5
+                s.outlineStyle = "hard"
+                return s
+            }()
         ),
         StylePreset(
             id: "minimal",
@@ -45,6 +56,7 @@ struct SubtitleStylesView: View {
                 s.backgroundOpacity = 0.0
                 s.outlineEnabled = true
                 s.outlineColor = "#000000"
+                s.outlineStyle = "hard"
                 s.fontFamily = "-apple-system, system-ui, \"PingFang TC\", sans-serif"
                 s.lineHeight = 1.30
                 s.boldEnabled = false
@@ -62,6 +74,7 @@ struct SubtitleStylesView: View {
                 s.backgroundOpacity = 0.65
                 s.outlineEnabled = true
                 s.outlineColor = "#000000"
+                s.outlineStyle = "hard"
                 s.fontFamily = "Georgia, \"Noto Serif TC\", serif"
                 s.lineHeight = 1.40
                 s.boldEnabled = false
@@ -79,6 +92,7 @@ struct SubtitleStylesView: View {
                 s.backgroundOpacity = 0.82
                 s.outlineEnabled = false
                 s.outlineColor = "#000000"
+                s.outlineStyle = "hard"
                 s.fontFamily = "-apple-system, system-ui, \"PingFang TC\", sans-serif"
                 s.lineHeight = 1.50
                 s.boldEnabled = true
@@ -142,6 +156,11 @@ struct SubtitleStylesView: View {
                         Divider()
 
                         Toggle("啟用描邊", isOn: outlineEnabledBinding)
+                        Picker("描邊樣式", selection: outlineStyleBinding) {
+                            Text("柔和（Netflix 風格）").tag("soft")
+                            Text("清晰硬邊").tag("hard")
+                        }
+                        .disabled(!styles.outlineEnabled)
                         ColorPicker("描邊顏色", selection: outlineColorBinding, supportsOpacity: false)
                             .disabled(!styles.outlineEnabled)
 
@@ -230,17 +249,39 @@ struct SubtitleStylesView: View {
 
     private func outlinedPreviewText(_ text: String, size: CGFloat) -> some View {
         ZStack {
-            if styles.outlineEnabled {
+            if styles.outlineEnabled, styles.outlineStyle == "hard" {
                 ForEach(Array(Self.outlineOffsets.enumerated()), id: \.offset) { _, offset in
                     previewTextBase(text, size: size)
                         .foregroundStyle(color(fromHex: styles.outlineColor))
                         .offset(offset)
                 }
             }
-            previewTextBase(text, size: size)
-                .foregroundStyle(color(fromHex: styles.textColor))
+            if styles.outlineEnabled, styles.outlineStyle != "hard" {
+                softOutlinedText(text, size: size)
+            } else {
+                previewTextBase(text, size: size)
+                    .foregroundStyle(color(fromHex: styles.textColor))
+            }
         }
         .multilineTextAlignment(.center)
+    }
+
+    /// The soft outline as stacked blurred shadows, the same layers (in em,
+    /// so scaled by the font size) as shared.js's `outlineShadow()` draws
+    /// on Netflix: (y offset, blur, opacity).
+    private static let softOutlineLayers: [(y: CGFloat, blur: CGFloat, opacity: Double)] = [
+        (0, 0.04, 0.95), (0, 0.09, 0.85), (0.03, 0.18, 0.7), (0, 0.35, 0.45),
+    ]
+
+    private func softOutlinedText(_ text: String, size: CGFloat) -> some View {
+        let outline = color(fromHex: styles.outlineColor)
+        // CSS blur radius is twice the Gaussian's standard deviation;
+        // SwiftUI's shadow radius is close to the CSS value halved.
+        return Self.softOutlineLayers.reduce(AnyView(
+            previewTextBase(text, size: size).foregroundStyle(color(fromHex: styles.textColor))
+        )) { view, layer in
+            AnyView(view.shadow(color: outline.opacity(layer.opacity), radius: layer.blur * size / 2, x: 0, y: layer.y * size))
+        }
     }
 
     private func previewLineSpacing(size: CGFloat) -> CGFloat {
@@ -304,6 +345,13 @@ struct SubtitleStylesView: View {
         Binding(
             get: { configStore.config.styles.backgroundOpacity },
             set: { newValue in configStore.update { $0.styles.backgroundOpacity = newValue } }
+        )
+    }
+
+    private var outlineStyleBinding: Binding<String> {
+        Binding(
+            get: { configStore.config.styles.outlineStyle == "hard" ? "hard" : "soft" },
+            set: { newValue in configStore.update { $0.styles.outlineStyle = newValue } }
         )
     }
 

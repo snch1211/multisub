@@ -558,4 +558,31 @@ test('errorText covers quota-exceeded', () => {
   assert.match(MS.errorText('quota-exceeded'), /今日免費 AI 額度已用完/);
 });
 
+test('outlineShadow: soft is blurred layers in em in the outline colour, no hard offsets', () => {
+  const soft = MS.outlineShadow(true, '#102030', 'soft');
+  const layers = soft.split(/,\s*(?=0 )/);
+  assert.ok(layers.length >= 3, soft);
+  for (const layer of layers) {
+    assert.match(layer, /^0 [\d.]+(em)? [\d.]+em rgba\(16, 32, 48, [\d.]+\)$/, layer);
+  }
+  assert.doesNotMatch(soft, /px/);
+  // Anything that isn't 'hard' is the soft default, including a missing value.
+  assert.equal(MS.outlineShadow(true, '#102030'), soft);
+  assert.equal(MS.outlineShadow(true, '#102030', 'glow'), soft);
+});
+
+test('outlineShadow: hard is the crisp 1px outline, none when switched off', () => {
+  assert.equal(MS.outlineShadow(true, '#000000', 'hard'), '-1px -1px 0 #000000, 1px -1px 0 #000000, -1px 1px 0 #000000, 1px 1px 0 #000000');
+  assert.equal(MS.outlineShadow(false, '#000000', 'soft'), 'none');
+  assert.equal(MS.outlineShadow(false, '#000000', 'hard'), 'none');
+});
+
+test('DEFAULT_STYLES: no box behind the text and a soft outline, matching SubtitleStyle in Config.swift', () => {
+  assert.equal(MS.DEFAULT_STYLES.backgroundOpacity, 0);
+  assert.equal(MS.DEFAULT_STYLES.outlineStyle, 'soft');
+  const swift = fs.readFileSync(require('path').resolve(EXT, '../MultiSub/Shared/Config.swift'), 'utf8');
+  assert.match(swift, /static let defaultBackgroundOpacity = 0\.0\b/);
+  assert.match(swift, /static let defaultOutlineStyle = "soft"/);
+});
+
 console.log('\n' + passed + ' tests passed' + (process.exitCode ? ', some FAILED' : ''));

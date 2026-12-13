@@ -1250,14 +1250,6 @@
     return 'rgba(' + ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255) + ', ' + opacity + ')';
   }
 
-  // An outline as a 4-direction text-shadow (there's no reliable
-  // cross-engine text-stroke), or 'none' when switched off. No blur: blurred
-  // shadows smear small glyphs such as the glosses.
-  function outlineShadow(enabled, color) {
-    if (!enabled) return 'none';
-    return ['-1px -1px 0 ', '1px -1px 0 ', '-1px 1px 0 ', '1px 1px 0 '].map((o) => o + color).join(', ');
-  }
-
   function applySettingsToOverlay() {
     updateNativeHidden();
     if (!overlay) return;
@@ -1268,7 +1260,7 @@
     overlay.style.setProperty('--multisub-bg', hexToRgba(st.backgroundColor, st.backgroundOpacity));
     overlay.style.setProperty('--multisub-font', st.fontFamily);
     overlay.style.setProperty('--multisub-line-height', String(st.lineHeight));
-    overlay.style.setProperty('--multisub-outline', outlineShadow(st.outlineEnabled, st.outlineColor));
+    overlay.style.setProperty('--multisub-outline', MS.outlineShadow(st.outlineEnabled, st.outlineColor, st.outlineStyle));
     overlay.style.setProperty('--multisub-font-weight', st.boldEnabled ? 'bold' : 'normal');
     overlay.style.display = settings.enabled ? '' : 'none';
     state.lastRenderedKey = null;

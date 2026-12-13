@@ -800,5 +800,46 @@ test("usage stats: cache hits are counted apart and explain a zero cost; small c
     try expect(HostedUsageStats.costText(usd: 3.5), "US$3.50（約 NT$112）")
 }
 
+// MARK: - Subtitle style
+
+func decodeStyle(_ json: String) throws -> SubtitleStyle {
+    try JSONDecoder().decode(SubtitleStyle.self, from: Data(json.utf8))
+}
+
+test("subtitle style: the default is Netflix's look, no box and a soft outline") {
+    let style = SubtitleStyle()
+    try expect(style.backgroundOpacity, 0.0)
+    try expect(style.outlineStyle, "soft")
+    try expect(style.outlineEnabled, true)
+    try expect(try decodeStyle("{}"), style, "nothing saved")
+    let back = try JSONDecoder().decode(SubtitleStyle.self, from: JSONEncoder().encode(style))
+    try expect(back, style, "written and read back")
+}
+
+test("subtitle style: a style saved before outlineStyle, still the old default, moves to the new default") {
+    let old = try decodeStyle("""
+        {"textColor": "#FFFFFF", "backgroundColor": "#000000", "backgroundOpacity": 0.5,
+         "outlineEnabled": true, "outlineColor": "#000000",
+         "fontFamily": "\\"Netflix Sans\\", \\"Helvetica Neue\\", \\"PingFang TC\\", \\"Noto Sans TC\\", sans-serif",
+         "lineHeight": 1.35, "boldEnabled": false}
+        """)
+    try expect(old, SubtitleStyle())
+}
+
+test("subtitle style: an older style the user changed keeps its box and its crisp outline") {
+    let custom = try decodeStyle("""
+        {"textColor": "#ffeb85", "backgroundOpacity": 0.65, "outlineEnabled": true}
+        """)
+    try expect(custom.textColor, "#ffeb85")
+    try expect(custom.backgroundOpacity, 0.65)
+    try expect(custom.outlineStyle, "hard")
+}
+
+test("subtitle style: outlineStyle is soft or hard, anything else reads as soft") {
+    try expect(try decodeStyle(#"{"outlineStyle": "hard", "backgroundOpacity": 0.5}"#).outlineStyle, "hard")
+    try expect(try decodeStyle(#"{"outlineStyle": "soft", "backgroundOpacity": 0.5}"#).backgroundOpacity, 0.5)
+    try expect(try decodeStyle(#"{"outlineStyle": "glow"}"#).outlineStyle, "soft")
+}
+
 print("RESULT {\"passed\":\(passed),\"failed\":\(failed)}")
 exit(failed == 0 ? 0 : 1)
