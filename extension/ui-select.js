@@ -166,7 +166,16 @@
     w.active = i;
     items[i].classList.add('is-active');
     w.combo.setAttribute('aria-activedescendant', items[i].id);
-    if (scroll !== false) items[i].scrollIntoView({ block: 'nearest' });
+    // Scroll the list only: scrollIntoView would also scroll the page (or the
+    // popup's scroller) when the list hangs past its bottom edge.
+    if (scroll !== false) {
+      const li = items[i];
+      const list = w.list;
+      if (li.offsetTop < list.scrollTop) list.scrollTop = li.offsetTop;
+      else if (li.offsetTop + li.offsetHeight > list.scrollTop + list.clientHeight) {
+        list.scrollTop = li.offsetTop + li.offsetHeight - list.clientHeight;
+      }
+    }
   }
 
   function nextEnabled(w, from, step) {
@@ -189,11 +198,22 @@
     w.list.hidden = false;
     w.wrap.classList.add('is-open');
     w.combo.setAttribute('aria-expanded', 'true');
-    // Open upwards when there's no room below.
+    // Open on the side with room, inside what's visible: the viewport, or
+    // the scrolling area marked data-ms-scroll (the popup's), so the list
+    // never makes the page taller or scrolls it. Too little room on both
+    // sides: the list gets shorter and scrolls.
     w.wrap.classList.remove('drop-up');
+    w.list.style.maxHeight = '';
     const r = w.combo.getBoundingClientRect();
+    const box = w.wrap.closest('[data-ms-scroll]');
+    const b = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+    const below = Math.min(window.innerHeight, b.bottom) - r.bottom - 10;
+    const above = r.top - Math.max(0, b.top) - 10;
     const h = Math.min(w.list.scrollHeight, 288);
-    if (r.bottom + h + 12 > window.innerHeight && r.top - h - 12 > 0) w.wrap.classList.add('drop-up');
+    const up = h > below && above > below;
+    if (up) w.wrap.classList.add('drop-up');
+    const room = Math.floor(up ? above : below);
+    if (room < h) w.list.style.maxHeight = Math.max(96, room) + 'px';
     setActive(w, Math.max(0, w.select.selectedIndex));
     document.addEventListener('pointerdown', w.outside = (e) => { if (!w.wrap.contains(e.target)) close(w); }, true);
   }

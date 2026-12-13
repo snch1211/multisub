@@ -753,5 +753,52 @@ test("HostedLLMError maps stable error codes and preserves quota on quotaExceede
     try expect(HostedLLMError.badRequest("x").code, "bad-request")
 }
 
+test("429 from the free AI: per-minute limit (retry on its own) vs. the daily quota") {
+    func body(_ json: String) -> Data { Data(json.utf8) }
+    let burst = HostedLLM.classifyError(status: 429, data: body(#"{"ok":false,"error":"rate-limited","detail":"too many requests, slow down","quota":{"limit":6,"used":2,"remaining":4}}"#), retryAfter: "57")
+    try expect(burst.code, "rate-limited")
+    try expect(burst.retryAfter, 57)
+    try expect(burst.message.contains("自動重試"), true)
+    let noHeader = HostedLLM.classifyError(status: 429, data: body(#"{"ok":false,"error":"rate-limited"}"#))
+    try expect(noHeader.code, "rate-limited")
+    try expect(noHeader.retryAfter, nil)
+    let daily = HostedLLM.classifyError(status: 429, data: body(#"{"ok":false,"error":"quota-exceeded","detail":"daily limit reached","quota":{"limit":6,"used":6,"remaining":0}}"#), retryAfter: "3600")
+    try expect(daily.code, "quota-exceeded")
+    try expect(daily.retryAfter, nil)
+    let empty = HostedLLM.classifyError(status: 429, data: body(#"{"ok":false,"error":"","quota":{"limit":6,"used":6,"remaining":0}}"#))
+    try expect(empty.code, "quota-exceeded")
+    try expect(HostedLLM.parseRetryAfter(" 12 "), 12)
+    try expect(HostedLLM.parseRetryAfter("Wed, 21 Oct 2026 07:28:00 GMT"), nil)
+    try expect(HostedLLM.parseRetryAfter("-3"), nil)
+}
+
+test("BYOK: out of credit is provider-quota, a plain 429 is rate-limited") {
+    try expect(CloudLLMClient.classify(status: 402, detail: "payment required").code, "provider-quota")
+    try expect(CloudLLMClient.classify(status: 429, detail: "Rate limit reached for requests").code, "rate-limited")
+}
+
+test("usage stats: cache hits are counted apart and explain a zero cost; small costs don't read as zero") {
+    var u = HostedUsageStats()
+    u.record(lineCount: 24, inputTokens: 0, outputTokens: 0, costUsd: 0, cached: true, movieId: "81", nowMs: 1000)
+    try expect(u.totalCostUsd, 0)
+    try expect(u.cachedLines, 24)
+    try expect(u.cachedRequests, 1)
+    try expect(u.cacheNote?.contains("沒有花到 AI 費用"), true)
+    try expect(u.costText, "US$0（NT$0）")
+    u.record(lineCount: 2, inputTokens: 328, outputTokens: 36, costUsd: 0.000047, cached: false, movieId: "81", nowMs: 2000)
+    try expect(u.totalRequests, 2)
+    try expect(u.totalLines, 26)
+    try expect(u.totalInputTokens, 328)
+    try expect(u.firstUsedAt, 1000)
+    try expect(u.seenMovieIds, ["81"])
+    try expect(u.costText, "不到 US$0.0001（不到 NT$0.1）")
+    try expect(u.cacheNote?.contains("其中 24 句"), true)
+    u.record(lineCount: 24, inputTokens: 1500, outputTokens: 500, costUsd: 0.0123, cached: false, movieId: "82", nowMs: 3000)
+    try expect(u.costText, "US$0.0123（約 NT$0.4）")
+    let back = try JSONDecoder().decode(HostedUsageStats.self, from: JSONEncoder().encode(u))
+    try expect(back, u)
+    try expect(HostedUsageStats.costText(usd: 3.5), "US$3.50（約 NT$112）")
+}
+
 print("RESULT {\"passed\":\(passed),\"failed\":\(failed)}")
 exit(failed == 0 ? 0 : 1)

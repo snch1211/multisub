@@ -423,7 +423,7 @@ private struct StepHeader: View {
     let isCurrent: Bool
 
     private var badgeColor: Color {
-        if isDone { return .green }
+        if isDone { return MSBrand.ok }
         return isCurrent ? .accentColor : .secondary.opacity(0.35)
     }
 
@@ -486,11 +486,11 @@ private struct ModeCard: View {
                 Spacer(minLength: 4)
                 Text(mode.needsEngine ? "需要 AI 引擎" : "免設定")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(mode.needsEngine ? Color.secondary : Color.green)
+                    .foregroundStyle(mode.needsEngine ? Color.secondary : Color.primary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
                     .background(
-                        Capsule().fill(mode.needsEngine ? Color.secondary.opacity(0.12) : Color.green.opacity(0.14))
+                        Capsule().fill(mode.needsEngine ? Color.secondary.opacity(0.12) : Color.primary.opacity(0.08))
                     )
             }
             .padding(14)

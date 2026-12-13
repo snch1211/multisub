@@ -1269,6 +1269,48 @@ async function test(name, fn) {
     t.stop();
   });
 
+  await test('late start (permission granted after the page loaded): no tracks -> one reload per tab and episode', async () => {
+    const session = new Map();
+    const latePage = (answerTracks) => {
+      const page = makePage('/watch/81');
+      page.document.readyState = 'complete';
+      page.window.sessionStorage = { getItem: (k) => (session.has(k) ? session.get(k) : null), setItem: (k, v) => session.set(k, String(v)) };
+      page.reloads = 0;
+      page.location.reload = () => { page.reloads++; };
+      if (answerTracks) {
+        const post = page.window.postMessage;
+        page.window.postMessage = (m) => {
+          post(m);
+          if (m.__multisub_cmd && m.type === 'get-tracks') setImmediate(() => page.fromPage({ type: 'tracks', movieId: '81', tracks: TRACKS }));
+        };
+      }
+      return page;
+    };
+    const ping = () => ({ ok: true, engine: cloudEngine });
+    // Same tab, but the extension was reloaded under it: the page's inject.js
+    // still has the track list, so nothing reloads.
+    const withTracks = boot({ stored: settingsWith({ mode: 'netflix' }), ping, page: latePage(true) });
+    const first = boot({ stored: settingsWith({ mode: 'netflix' }), ping, page: latePage(false) });
+    await sleep(4500);
+    assert.equal((await first.status()).status, 'waiting-tracks');
+    assert.equal(first.page.reloads, 0, 'not before the third poll');
+    await sleep(2300);
+    const st = await first.status();
+    assert.equal(st.reloading, true);
+    assert.match(first.hint().textContent, /剛取得權限/);
+    await sleep(1700);
+    assert.equal(first.page.reloads, 1);
+    assert.equal(withTracks.page.reloads, 0);
+    assert.equal((await withTracks.status()).reloading, false);
+    first.stop(); withTracks.stop();
+    // After that reload the tab still has no tracks: no second reload.
+    const again = boot({ stored: settingsWith({ mode: 'netflix' }), ping, page: latePage(false) });
+    await sleep(8000);
+    assert.equal(again.page.reloads, 0);
+    assert.notEqual((await again.status()).reloading, true);
+    again.stop();
+  });
+
   console.log('\n' + passed + ' tests passed' + (process.exitCode ? ', some FAILED' : ''));
   process.exit(process.exitCode || 0);
 })();

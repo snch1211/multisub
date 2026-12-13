@@ -261,7 +261,7 @@ async function test(name, fn) {
       if (msg.action === 'ping') return { ok: true, engine: engine('local') };
       if (msg.action === 'annotate') {
         attempts++;
-        if (attempts === 1) return { ok: false, error: 'rate-limited' };
+        if (attempts === 1) return { ok: false, error: 'rate-limited', retryAfter: 1 };
         return { ok: true, annotations: msg.lines.map(() => []) };
       }
       return { ok: false };
@@ -738,6 +738,68 @@ async function test(name, fn) {
     const err = await cq.waitFor((m) => m.type === 'error', 3000);
     assert.equal(err.code, 'quota-exceeded');
     assert.equal(qCalls, 1, 'quota-exceeded must not retry');
+  });
+
+  await test('429 rate-limited (per-minute limit): every worker waits Retry-After, no chunk is lost, no error shown', async () => {
+    const hosted = Object.assign(engine('hosted'), { active: 'hosted' });
+    let limitedUntil = 0, refusedWhileLimited = 0, sentWhileLimited = 0, calls = 0;
+    const bg = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: hosted, prefs: null };
+      if (msg.action === 'translate') {
+        calls++;
+        const now = Date.now();
+        if (calls === 3) { limitedUntil = now + 400; refusedWhileLimited++; return { ok: false, error: 'rate-limited', detail: '請求太頻繁', retryAfter: 40 }; }
+        if (now < limitedUntil) { sentWhileLimited++; return { ok: false, error: 'rate-limited', retryAfter: 40 }; }
+        await sleep(10);
+        return { ok: true, translations: msg.lines.map((l) => 'H(' + l + ')') };
+      }
+      return { ok: false };
+    }, 0.01); // Retry-After 40 s -> about 0.4 s here
+    const c = bg.connect();
+    c.send({ type: 'job', kind: 'translate', movieId: '779', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(24 * 8), referenceLines: null, starts: starts(24 * 8), startIndex: 0 });
+    const done = await c.waitFor((m) => m.type === 'done', 8000);
+    assert.ok(!done.partial, 'nothing missing');
+    assert.ok(!c.posted.some((m) => m.type === 'error'));
+    assert.equal(refusedWhileLimited, 1);
+    // The other three workers were already in flight when the 429 came, but
+    // none sends a new request inside the window.
+    assert.ok(sentWhileLimited <= 3, 'requests inside the Retry-After window: ' + sentWhileLimited);
+
+    // A limit that never lifts: the chunk gives up after the rate-limit
+    // retries and the tab is told 'rate-limited' (it retries later itself).
+    let n = 0;
+    const bg2 = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: hosted, prefs: null };
+      if (msg.action === 'translate') { n++; return { ok: false, error: 'rate-limited', retryAfter: 2 }; }
+      return { ok: false };
+    }, 0.01);
+    const c2 = bg2.connect();
+    c2.send({ type: 'job', kind: 'translate', movieId: '780', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(24), referenceLines: null, starts: starts(24), startIndex: 0 });
+    const err = await c2.waitFor((m) => m.type === 'error', 8000);
+    assert.equal(err.code, 'rate-limited');
+    assert.equal(n, 5, 'one try and four rate-limit retries');
+  });
+
+  await test('built-in AI pacing: a burst of cached replies never exceeds the server\'s 60 requests a minute', async () => {
+    const hosted = Object.assign(engine('hosted'), { active: 'hosted' });
+    const sentAt = [];
+    const bg = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: hosted, prefs: null };
+      if (msg.action === 'translate') { sentAt.push(Date.now()); return { ok: true, translations: msg.lines.map((l) => 'C(' + l + ')') }; }
+      return { ok: false };
+    }, 0.02); // 1.25 s spacing -> 25 ms
+    const c = bg.connect();
+    c.send({ type: 'job', kind: 'translate', movieId: '781', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(24 * 40), referenceLines: null, starts: starts(24 * 40), startIndex: 0 });
+    await c.waitFor((m) => m.type === 'done', 10000);
+    assert.equal(sentAt.length, 40);
+    // In any window of one scaled minute (60 s * 0.02 = 1.2 s), at most 58.
+    // With 40 requests, check the spacing after the burst instead.
+    const afterBurst = sentAt.slice(10);
+    const span = afterBurst[afterBurst.length - 1] - afterBurst[0];
+    assert.ok(span >= (afterBurst.length - 1) * 25 * 0.8, 'paced after the first 10, span ' + span + ' ms');
   });
 
   await test('P-1/P-8: the ping cache index reads all of storage once, then follows storage.onChanged', async () => {

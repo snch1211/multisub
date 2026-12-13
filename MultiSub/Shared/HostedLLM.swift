@@ -103,12 +103,41 @@ struct HostedUsageStats: Codable, Equatable, Sendable {
     var totalInputTokens: Int = 0
     var totalOutputTokens: Int = 0
     var totalCostUsd: Double = 0
+    /// Requests (and their lines) the server answered from its shared
+    /// translation cache: someone already paid for that episode, so they
+    /// cost nothing (usage is all zeros). Without these a device that only
+    /// ever watched cached episodes shows US$0 with no explanation.
+    var cachedRequests: Int = 0
+    var cachedLines: Int = 0
     var seenMovieIds: [String] = []
 
     init() {}
 
     enum CodingKeys: String, CodingKey {
-        case firstUsedAt, totalLines, totalRequests, totalInputTokens, totalOutputTokens, totalCostUsd, seenMovieIds
+        case firstUsedAt, totalLines, totalRequests, totalInputTokens, totalOutputTokens, totalCostUsd,
+             cachedRequests, cachedLines, seenMovieIds
+    }
+
+    /// Adds one metered reply. `costUsd` is the server's estimate for this
+    /// request (0 for a cache hit).
+    mutating func record(
+        lineCount: Int, inputTokens: Int, outputTokens: Int, costUsd: Double,
+        cached: Bool, movieId: String, nowMs: Double
+    ) {
+        if firstUsedAt <= 0 { firstUsedAt = nowMs }
+        let lines = max(0, lineCount)
+        totalLines += lines
+        totalRequests += 1
+        totalInputTokens += max(0, inputTokens)
+        totalOutputTokens += max(0, outputTokens)
+        if costUsd.isFinite { totalCostUsd += max(0, costUsd) }
+        if cached {
+            cachedRequests += 1
+            cachedLines += lines
+        }
+        if !movieId.isEmpty, !seenMovieIds.contains(movieId) {
+            seenMovieIds.append(movieId)
+        }
     }
 
     init(from decoder: Swift.Decoder) throws {
@@ -119,7 +148,40 @@ struct HostedUsageStats: Codable, Equatable, Sendable {
         totalInputTokens = (try? c.decodeIfPresent(Int.self, forKey: .totalInputTokens)) ?? 0
         totalOutputTokens = (try? c.decodeIfPresent(Int.self, forKey: .totalOutputTokens)) ?? 0
         totalCostUsd = (try? c.decodeIfPresent(Double.self, forKey: .totalCostUsd)) ?? 0
+        cachedRequests = (try? c.decodeIfPresent(Int.self, forKey: .cachedRequests)) ?? 0
+        cachedLines = (try? c.decodeIfPresent(Int.self, forKey: .cachedLines)) ?? 0
         seenMovieIds = (try? c.decodeIfPresent([String].self, forKey: .seenMovieIds)) ?? []
+    }
+
+    /// 「US$0.0123（約 NT$0.4）」 for the About page. Small amounts keep
+    /// enough digits to not read as zero.
+    var costText: String { Self.costText(usd: totalCostUsd) }
+
+    static let twdPerUsd: Double = 32.0
+
+    static func costText(usd raw: Double) -> String {
+        let usd = raw.isFinite ? max(0, raw) : 0
+        let twd = usd * twdPerUsd
+        let usdText: String
+        if usd == 0 { usdText = "US$0" }
+        else if usd < 0.0001 { usdText = "不到 US$0.0001" }
+        else if usd < 1 { usdText = String(format: "US$%.4f", usd) }
+        else { usdText = String(format: "US$%.2f", usd) }
+        let twdText: String
+        if usd == 0 { twdText = "NT$0" }
+        else if twd < 0.1 { twdText = "不到 NT$0.1" }
+        else if twd < 10 { twdText = String(format: "約 NT$%.1f", twd) }
+        else { twdText = "約 NT$\(Int(twd.rounded()))" }
+        return "\(usdText)（\(twdText)）"
+    }
+
+    /// Why the cost may be low or zero, or nil when nothing came from cache.
+    var cacheNote: String? {
+        guard cachedLines > 0 else { return nil }
+        if cachedRequests == totalRequests {
+            return "這些字幕都已經有人用 AI 處理過，直接用伺服器上的共用結果，所以沒有花到 AI 費用。"
+        }
+        return "其中 \(cachedLines.formatted()) 句已經有人處理過，直接用伺服器上的共用結果，不另花 AI 費用。"
     }
 
     var dictionary: [String: Any] {
@@ -130,6 +192,8 @@ struct HostedUsageStats: Codable, Equatable, Sendable {
             "totalInputTokens": totalInputTokens,
             "totalOutputTokens": totalOutputTokens,
             "totalCostUsd": totalCostUsd,
+            "cachedRequests": cachedRequests,
+            "cachedLines": cachedLines,
             "seenMovieIds": seenMovieIds,
         ]
     }
@@ -186,7 +250,11 @@ struct HostedTestResult: Sendable, Equatable {
 
 enum HostedLLMError: Error, LocalizedError, Sendable, Equatable {
     case quotaExceeded(detail: String, quota: HostedQuota?)
-    case rateLimited(String)
+    /// The server's short-term request limit (per device or network, per
+    /// minute), not the daily quota. `retryAfter` is the server's
+    /// Retry-After in seconds, when it sent one; the extension waits that
+    /// long and tries again on its own.
+    case rateLimited(String, retryAfter: Int? = nil)
     case authFailed(String)
     case network(String)
     case badResponse(String)
@@ -213,7 +281,7 @@ enum HostedLLMError: Error, LocalizedError, Sendable, Equatable {
             return detail.isEmpty
                 ? "今日免費 AI 額度已用完（每日 6 集劇集或 3 部電影），明天會自動重置，或到設定填入自己的 API Key 繼續使用。"
                 : detail
-        case .rateLimited(let m), .authFailed(let m), .network(let m), .badResponse(let m), .provider(_, let m), .badRequest(let m):
+        case .rateLimited(let m, _), .authFailed(let m), .network(let m), .badResponse(let m), .provider(_, let m), .badRequest(let m):
             return m
         case .consentRequired:
             return "使用免費內建 AI 前，請先同意把字幕文字傳送到 MultiSub 伺服器處理。"
@@ -222,6 +290,12 @@ enum HostedLLMError: Error, LocalizedError, Sendable, Equatable {
 
     var quota: HostedQuota? {
         if case .quotaExceeded(_, let q) = self { return q }
+        return nil
+    }
+
+    /// Seconds the server asked to wait before the next request, if any.
+    var retryAfter: Int? {
+        if case .rateLimited(_, let seconds) = self { return seconds }
         return nil
     }
 
@@ -437,7 +511,7 @@ actor HostedLLM {
         let body = try JSONEncoder().encode(payload)
         let data = try await authedRequest(path: "/v1/translate", method: "POST", body: body)
         let decoded = try decode(TranslateResponse.self, from: data)
-        recordMeteredCall(movieId: safeMovieId, lineCount: lines.count, usage: decoded.usage, quota: decoded.quota)
+        recordMeteredCall(movieId: safeMovieId, lineCount: lines.count, usage: decoded.usage, cached: decoded.cached ?? false, quota: decoded.quota)
         return decoded.translations
     }
 
@@ -460,7 +534,7 @@ actor HostedLLM {
         let body = try JSONEncoder().encode(payload)
         let data = try await authedRequest(path: "/v1/extract-glossary", method: "POST", body: body)
         let decoded = try decode(GlossaryResponse.self, from: data)
-        recordMeteredCall(movieId: safeMovieId, lineCount: pairs.count, usage: decoded.usage, quota: decoded.quota)
+        recordMeteredCall(movieId: safeMovieId, lineCount: pairs.count, usage: decoded.usage, cached: decoded.cached ?? false, quota: decoded.quota)
         return decoded.glossary
     }
 
@@ -493,7 +567,7 @@ actor HostedLLM {
         let body = try JSONEncoder().encode(payload)
         let data = try await authedRequest(path: "/v1/annotate", method: "POST", body: body)
         let decoded = try decode(AnnotateResponse.self, from: data)
-        recordMeteredCall(movieId: safeMovieId, lineCount: lines.count, usage: decoded.usage, quota: decoded.quota)
+        recordMeteredCall(movieId: safeMovieId, lineCount: lines.count, usage: decoded.usage, cached: decoded.cached ?? false, quota: decoded.quota)
         return decoded.annotations
     }
 
@@ -516,7 +590,7 @@ actor HostedLLM {
         let body = try JSONEncoder().encode(payload)
         let data = try await authedRequest(path: "/v1/extract-vocab", method: "POST", body: body)
         let decoded = try decode(ExtractVocabResponse.self, from: data)
-        recordMeteredCall(movieId: safeMovieId, lineCount: lines.count, usage: decoded.usage, quota: decoded.quota)
+        recordMeteredCall(movieId: safeMovieId, lineCount: lines.count, usage: decoded.usage, cached: decoded.cached ?? false, quota: decoded.quota)
         return decoded.entries.compactMap { entry -> RawVocabEntry? in
             let word = entry.word.trimmingCharacters(in: .whitespacesAndNewlines)
             let lemma = entry.lemma.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -600,7 +674,8 @@ actor HostedLLM {
                 token = try await ensureToken(forceRefresh: true, timeout: timeout)
                 continue
             }
-            throw Self.classifyError(status: response.statusCode, data: data)
+            throw Self.classifyError(status: response.statusCode, data: data,
+                                     retryAfter: response.value(forHTTPHeaderField: "Retry-After"))
         }
         throw HostedLLMError.authFailed("免費 AI 驗證失敗，請稍後再試。")
     }
@@ -644,7 +719,10 @@ actor HostedLLM {
         }
     }
 
-    private nonisolated static func classifyError(status: Int, data: Data) -> HostedLLMError {
+    /// Maps an error reply to a HostedLLMError. A 429 is the daily quota only
+    /// when the server says so (`quota-exceeded`, or nothing left); any other
+    /// 429 is the per-minute request limit, which passes by itself.
+    nonisolated static func classifyError(status: Int, data: Data, retryAfter: String? = nil) -> HostedLLMError {
         let parsed = try? JSONDecoder().decode(ErrorEnvelope.self, from: data)
         let code = parsed?.error ?? ""
         let detail = parsed?.detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -655,7 +733,8 @@ actor HostedLLM {
             return .quotaExceeded(detail: detail, quota: parsed?.quota)
         }
         if code == "rate-limited" || status == 429 {
-            return .rateLimited(detail.isEmpty ? "請求太頻繁，請稍後再試。" : detail)
+            // The server's detail is English ("too many requests, slow down").
+            return .rateLimited("請求太頻繁，稍後會自動重試。", retryAfter: parseRetryAfter(retryAfter))
         }
         if code == "auth-failed" || status == 401 || status == 403 {
             return .authFailed(detail.isEmpty ? "免費 AI 驗證失敗，請稍後再試。" : detail)
@@ -664,6 +743,13 @@ actor HostedLLM {
             return .provider(status, detail)
         }
         return .provider(status, "免費 AI 服務暫時出錯（HTTP \(status)），請稍後再試。")
+    }
+
+    /// Retry-After as whole seconds (the server sends delta-seconds, never a
+    /// date); nil when missing or unusable.
+    nonisolated static func parseRetryAfter(_ value: String?) -> Int? {
+        guard let value, let seconds = Int(value.trimmingCharacters(in: .whitespaces)), seconds >= 0 else { return nil }
+        return min(seconds, 24 * 3600)
     }
 
     private nonisolated static func networkMessage(_ error: URLError) -> String {
@@ -697,25 +783,21 @@ actor HostedLLM {
         }
     }
 
-    private func recordMeteredCall(movieId: String, lineCount: Int, usage: WireUsageStats?, quota: HostedQuota?) {
+    private func recordMeteredCall(movieId: String, lineCount: Int, usage: WireUsageStats?, cached: Bool, quota: HostedQuota?) {
         let nowMs = (Date().timeIntervalSince1970 * 1000).rounded()
         Self.updateState { state in
             if let quota {
                 state.lastQuota = quota
             }
-            if state.usage.firstUsedAt <= 0 {
-                state.usage.firstUsedAt = nowMs
-            }
-            state.usage.totalLines += max(0, lineCount)
-            state.usage.totalRequests += 1
-            if let usage {
-                state.usage.totalInputTokens += max(0, usage.inputTokens)
-                state.usage.totalOutputTokens += max(0, usage.outputTokens)
-                state.usage.totalCostUsd += max(0, usage.estimatedCostUsd)
-            }
-            if !movieId.isEmpty, !state.usage.seenMovieIds.contains(movieId) {
-                state.usage.seenMovieIds.append(movieId)
-            }
+            state.usage.record(
+                lineCount: lineCount,
+                inputTokens: usage?.inputTokens ?? 0,
+                outputTokens: usage?.outputTokens ?? 0,
+                costUsd: usage?.estimatedCostUsd ?? 0,
+                cached: cached,
+                movieId: movieId,
+                nowMs: nowMs
+            )
         }
     }
 }

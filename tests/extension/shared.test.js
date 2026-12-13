@@ -31,6 +31,12 @@ test('MS is frozen and has the documented surface', () => {
     assert.ok(MS.ERROR_TEXT[code], code);
   }
   assert.match(MS.errorText('weird-code'), /weird-code/);
+  // The per-minute limit says it retries by itself and never claims the
+  // quota is used up; running out of quota or credit says so instead.
+  assert.match(MS.errorText('rate-limited'), /自動重試/);
+  assert.doesNotMatch(MS.errorText('rate-limited'), /額度/);
+  assert.match(MS.errorText('quota-exceeded'), /額度已用完/);
+  assert.match(MS.errorText('provider-quota'), /額度用完/);
 });
 
 test('DEFAULT_SETTINGS', () => {

@@ -121,6 +121,9 @@ enum CloudLLMError: Error, LocalizedError, Sendable, Equatable {
     /// Chinese), already scrubbed of anything key-like.
     case authFailed(String)
     case rateLimited(String)
+    /// The provider account is out of credit or over its spending cap
+    /// (HTTP 402, or a 429 that says so). Waiting won't help.
+    case quotaExhausted(String)
     case network(String)
     case badResponse(String)
     case provider(Int, String)
@@ -139,6 +142,7 @@ enum CloudLLMError: Error, LocalizedError, Sendable, Equatable {
         switch self {
         case .authFailed: return "auth-failed"
         case .rateLimited: return "rate-limited"
+        case .quotaExhausted: return "provider-quota"
         case .network: return "network"
         case .badResponse, .provider, .refused: return "provider-error"
         }
@@ -146,7 +150,7 @@ enum CloudLLMError: Error, LocalizedError, Sendable, Equatable {
 
     var message: String {
         switch self {
-        case .authFailed(let m), .rateLimited(let m), .network(let m), .badResponse(let m), .provider(_, let m),
+        case .authFailed(let m), .rateLimited(let m), .quotaExhausted(let m), .network(let m), .badResponse(let m), .provider(_, let m),
              .refused(let m):
             return m
         }
@@ -527,10 +531,10 @@ struct CloudLLMClient: Sendable {
         return nil
     }
 
-    private static func classify(status: Int, detail: String) -> CloudLLMError {
+    static func classify(status: Int, detail: String) -> CloudLLMError {
         let lower = detail.lowercased()
         if status == 402 || looksLikeCreditProblem(lower) {
-            return .rateLimited("額度不足：請到 AI 服務的網站儲值，或調高用量上限。（\(detail)）")
+            return .quotaExhausted("額度不足：請到 AI 服務的網站儲值，或調高用量上限。（\(detail)）")
         }
         if status == 401 || status == 403 || looksLikeAuthProblem(lower) {
             return .authFailed("API Key 無效或沒有權限。（\(detail)）")

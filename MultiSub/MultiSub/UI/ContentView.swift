@@ -29,6 +29,7 @@ struct ContentView: View {
                 AboutSupportView()
             }
         }
+        .toastHost()
         #if !APP_STORE
         .task { updateChecker.checkOnLaunchIfDue() }
         #endif

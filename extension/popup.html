@@ -29,6 +29,10 @@
   </header>
   <p id="loadingNote" class="loading-note" role="status">載入中…</p>
 
+  <!-- Everything below the header scrolls in here, so the popup keeps the
+       height it opened with (see fitPopupHeight in popup.js). -->
+  <div id="scroller" class="scroller" data-ms-scroll>
+  <div class="scroller-content">
   <div id="banner" class="alert" role="alert" hidden>
     <svg class="icon" aria-hidden="true"><use href="lucide-sprite.svg#circle-alert"/></svg>
     <p id="bannerText" class="alert-text"></p>
@@ -128,6 +132,8 @@
     <span id="footerDot" class="footer-sep" aria-hidden="true" hidden>·</span>
     <button type="button" id="openNetflix" class="link-button muted" hidden>開啟 Netflix</button>
   </footer>
+  </div>
+  </div>
 
   <dialog id="consentDialog" class="consent-dialog" aria-labelledby="consentTitle">
     <h2 id="consentTitle" class="consent-title">

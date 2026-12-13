@@ -14,8 +14,9 @@
   --seg-active: #ffffff;
   --seg-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
   --chip-bg: rgba(0, 0, 0, 0.035);
-  --ok: #15803d;
-  --ok-bg: rgba(21, 128, 61, 0.1);
+  /* Done states read in the text color with a check, not in green. */
+  --ok: var(--text);
+  --ok-bg: rgba(0, 0, 0, 0.05);
   --err: #c62f26;
   --warn-bg: #fff6e5;
   --warn-border: rgba(196, 120, 0, 0.22);
@@ -25,8 +26,13 @@
   --hover: rgba(0, 0, 0, 0.045);
   --popover: #ffffff;
   --rule: rgba(0, 0, 0, 0.08);
-  --meter-ok: #16a34a;
-  --meter-full: #dc2626;
+  /* Today's free quota is a bar of what's used. Neutral ink while there's
+     plenty left, amber once about two thirds is gone, the brand red only
+     when it's all used: red stays the one alarm color, and no green sits
+     next to the red brand. */
+  --meter-fill: #57575f;
+  --meter-low: #b45309;
+  --meter-full: #d81f2a;
   --meter-track: rgba(0, 0, 0, 0.08);
 }
 
@@ -46,8 +52,8 @@
     --seg-active: #46464e;
     --seg-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
     --chip-bg: rgba(255, 255, 255, 0.06);
-    --ok: #34c759;
-    --ok-bg: rgba(52, 199, 89, 0.14);
+    --ok: var(--text);
+    --ok-bg: rgba(255, 255, 255, 0.07);
     --err: #ff6961;
     --warn-bg: rgba(255, 159, 10, 0.12);
     --warn-border: rgba(255, 159, 10, 0.28);
@@ -57,7 +63,8 @@
     --hover: rgba(255, 255, 255, 0.07);
     --popover: #2c2c31;
     --rule: rgba(255, 255, 255, 0.09);
-    --meter-ok: #4ade80;
+    --meter-fill: #c4c4cc;
+    --meter-low: #fbbf24;
     --meter-full: #ff6b6b;
     --meter-track: rgba(255, 255, 255, 0.12);
   }
@@ -68,10 +75,21 @@
 html { scrollbar-width: none; }
 ::-webkit-scrollbar { display: none; width: 0; height: 0; }
 
+/* Safari sizes the popover to the page once it opens; a page that grows or
+   shrinks afterwards can leave the web view shifted up inside it (header
+   cut off, a gap at the bottom). So the body keeps one height while open
+   (--popup-h, set by popup.js before the first paint), and what's below
+   the header scrolls inside .scroller instead of resizing the popover. */
+html { overflow: hidden; }
 body {
   width: 332px;
+  height: var(--popup-h, auto);
+  max-height: 600px;
   margin: 0;
-  padding: 14px 14px 12px;
+  padding: 14px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
   font-size: 13px;
   line-height: 1.45;
@@ -105,7 +123,12 @@ button, select, input { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* --- Header ---------------------------------------------------------- */
-.header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; padding: 0 2px; }
+.header { flex: none; display: flex; align-items: center; justify-content: space-between; margin: 0 14px 14px; padding: 0 2px; }
+.scroller { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.scroller-content { display: flex; flex-direction: column; min-height: 100%; padding: 0 14px 12px; }
+/* Short modes keep the footer at the bottom of the fixed height. */
+.scroller-content > .footer { margin-top: auto; }
+.scroller-content > #displaySettings { margin-bottom: 12px; }
 .brand { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .logo { width: 20px; height: 20px; flex-shrink: 0; }
 .logo-bar-a { color: var(--text); opacity: 0.85; }
@@ -166,7 +189,8 @@ h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.02em; }
 .quota-head { display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 12px; color: var(--text-dim); }
 .quota-pct { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 .quota-bar { height: 6px; border-radius: 99px; background: var(--meter-track); overflow: hidden; }
-.quota-fill { height: 100%; width: 0; border-radius: inherit; background: var(--meter-ok); transition: width 0.4s cubic-bezier(0.16, 1, 0.3, 1), background 0.2s ease; }
+.quota-fill { height: 100%; width: 0; border-radius: inherit; background: var(--meter-fill); transition: width 0.4s cubic-bezier(0.16, 1, 0.3, 1), background 0.2s ease; }
+.quota.low .quota-fill { background: var(--meter-low); }
 .quota.full .quota-fill { background: var(--meter-full); }
 .quota.full .quota-pct { color: var(--meter-full); }
 
@@ -294,7 +318,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.02em; }
 /* --- Safari: the popup scrolls past ~600 px; a fade says there's more ---- */
 body::after {
   content: "";
-  position: fixed; left: 0; right: 0; bottom: 0; height: 28px;
+  position: absolute; left: 0; right: 0; bottom: 0; height: 28px;
   background: linear-gradient(to bottom, transparent, var(--bg));
   pointer-events: none; opacity: 0; transition: opacity 0.15s ease;
 }

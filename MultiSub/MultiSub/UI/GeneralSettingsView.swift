@@ -3,7 +3,8 @@
 //  MultiSub
 //
 //  一般設定, one flat grouped Form (no boxes inside sections):
-//  - A dismissible row when the Safari extension isn't enabled
+//  - 第一次使用: two numbered steps (enable the extension, allow Netflix)
+//    that tick themselves off and fold away (SetupGuideSection)
 //  - 字幕模式: three tiles with a mini preview, language, level (annotate only)
 //  - AI 引擎: 內建 AI | 自備金鑰. The built-in AI is locked behind
 //    「需要先同意使用條款」 until the data-use notice (also shown on first
@@ -38,16 +39,15 @@ struct GeneralSettingsView: View {
 
     // Safari extension banner
     @State private var extensionState: SafariExtensionState = .checking
-    @State private var bannerDismissed = false
-    @State private var safariOpenError: String?
+    /// 第一次使用 guide: folded by the user; a step ticks itself off.
+    @AppStorage("setupGuideCollapsed") private var setupGuideCollapsed = false
+    @State private var netflixAccessSeen = SetupProgress.netflixAccessSeen
 
     // Hosted AI & Engine status
     @State private var engineStatus: EngineStatus?
     @State private var quota: HostedQuota? = HostedLLM.readCachedQuota()
     @State private var refreshingQuota = false
     @State private var testingHosted = false
-    @State private var hostedFeedback: String?
-    @State private var hostedFeedbackIsError = false
 
     // AI engine: which half is shown, and the data-use notice (H-3)
     private enum EngineChoice: Hashable { case hosted, byok }
@@ -93,8 +93,12 @@ struct GeneralSettingsView: View {
 
     var body: some View {
         Form {
-            if !bannerDismissed && extensionState != .enabled && extensionState != .checking {
-                safariBannerSection
+            if extensionState != .checking {
+                SetupGuideSection(
+                    extensionState: extensionState,
+                    netflixAccessSeen: netflixAccessSeen,
+                    collapsed: $setupGuideCollapsed
+                )
             }
 
             subtitlePrefsSection
@@ -147,6 +151,7 @@ struct GeneralSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task {
                 extensionState = await SafariExtensionState.fetch()
+                netflixAccessSeen = SetupProgress.netflixAccessSeen
                 quota = HostedLLM.readCachedQuota()
                 await refreshEngineStatus()
                 reloadCacheSummary()
@@ -183,52 +188,11 @@ struct GeneralSettingsView: View {
                 await refreshQuotaFromServer()
             }
             while !Task.isCancelled {
+                if !netflixAccessSeen { netflixAccessSeen = SetupProgress.netflixAccessSeen }
                 await refreshLoadedModelState()
                 refreshDiskSizes()
                 try? await Task.sleep(for: .seconds(5))
             }
-        }
-    }
-
-    // MARK: - Conditional Safari Banner
-
-    private var safariBannerSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .center, spacing: 12) {
-                    Image(systemName: "safari")
-                        .font(.title2)
-                        .foregroundStyle(Color.accentColor)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("還沒啟用 Safari 延伸功能")
-                            .font(.subheadline.weight(.semibold))
-                        Text("在 Safari「設定 › 延伸功能」勾選 MultiSub，Netflix 選「永遠允許」。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    Button("前往啟用") {
-                        Task { safariOpenError = await SafariLauncher.openExtensionSettings() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    Button {
-                        bannerDismissed = true
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("關閉提示")
-                }
-                if let guidance = safariOpenError ?? extensionState.guidance {
-                    Text(guidance)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-            }
-            .padding(.vertical, 2)
         }
     }
 
@@ -306,7 +270,6 @@ struct GeneralSettingsView: View {
             get: { engineChoice },
             set: { newValue in
                 engineChoice = newValue
-                hostedFeedback = nil
                 // Picking the locked built-in AI brings up the notice right away.
                 if newValue == .hosted && !configStore.config.hasHostedConsent {
                     consentFromGate = true
@@ -360,13 +323,6 @@ struct GeneralSettingsView: View {
                     ProgressView().controlSize(.small)
                 }
                 Spacer()
-            }
-
-            if let hostedFeedback {
-                Text(hostedFeedback)
-                    .font(.caption)
-                    .foregroundStyle(hostedFeedbackIsError ? .red : .secondary)
-                    .textSelection(.enabled)
             }
         }
     }
@@ -546,7 +502,6 @@ struct GeneralSettingsView: View {
         hostedDeclinedAt = 0
         showConsentSheet = false
         if fromGate { engineChoice = .hosted }
-        hostedFeedback = nil
         Task {
             await refreshEngineStatus()
             await refreshQuotaFromServer()
@@ -566,7 +521,6 @@ struct GeneralSettingsView: View {
 
     private func switchBackToHosted() {
         configStore.update { $0.engine = .hosted }
-        hostedFeedback = nil
         Task {
             await refreshEngineStatus()
             await refreshQuotaFromServer()
@@ -581,18 +535,15 @@ struct GeneralSettingsView: View {
             let fresh = try await HostedLLM.shared.fetchQuota()
             quota = fresh
             if announce {
-                hostedFeedback = nil
+                ToastCenter.shared.show("額度已更新：今天還剩 \(max(0, fresh.remaining)) 點")
             }
         } catch {
-            hostedFeedback = "無法更新額度：\(error.localizedDescription)"
-            hostedFeedbackIsError = true
+            ToastCenter.shared.show("無法更新額度：\(error.localizedDescription)", isError: true)
         }
     }
 
     private func runHostedTest() {
         testingHosted = true
-        hostedFeedback = nil
-        hostedFeedbackIsError = false
         let lang = targetLang
         Task {
             defer { testingHosted = false }
@@ -600,11 +551,9 @@ struct GeneralSettingsView: View {
                 let result = try await HostedLLM.shared.testEngine(targetLang: lang)
                 if let q = result.quota { quota = q }
                 let sec = String(format: "%.1f", Double(result.latencyMs) / 1000)
-                hostedFeedback = "回應時間 \(sec) 秒，試譯：「\(result.sample)」"
-                hostedFeedbackIsError = false
+                ToastCenter.shared.show("連線正常（\(sec) 秒，試譯「\(result.sample)」）")
             } catch {
-                hostedFeedback = "測試失敗：\(error.localizedDescription)"
-                hostedFeedbackIsError = true
+                ToastCenter.shared.show("測試失敗：\(error.localizedDescription)", isError: true)
             }
         }
     }
@@ -771,7 +720,7 @@ struct GeneralSettingsView: View {
         switch tier(for: entry.id) {
         case .blocked?: return .red
         case .warning?: return .orange
-        case .ok?, nil: return Translator.isModelDownloaded(entry.id) ? .green : .secondary
+        case .ok?, nil: return Translator.isModelDownloaded(entry.id) ? MSBrand.ok : .secondary
         }
     }
 
@@ -853,7 +802,7 @@ struct GeneralSettingsView: View {
     private var updateStatusColor: Color {
         switch updateChecker.status {
         case .idle, .checking: return .secondary
-        case .upToDate: return .green
+        case .upToDate: return MSBrand.ok
         case .updateAvailable: return .orange
         case .failed: return .red
         }
@@ -1002,7 +951,10 @@ private struct ModeMiniPreview: View {
 
 // MARK: - Today's free quota
 
-/// 今日免費額度 as a bar of what's used: green until all of it is, red at 100%.
+/// 今日免費額度 as a bar of what's used, colored like the Safari popup's
+/// meter: neutral while plenty is left, orange once two thirds is gone, the
+/// brand red only when it's all used (red is the alarm color; no green next
+/// to the red brand).
 private struct HostedQuotaMeter: View {
     let quota: HostedQuota?
 
@@ -1012,6 +964,8 @@ private struct HostedQuotaMeter: View {
         let used = limit - remaining
         let percent = Int((Double(used) / Double(limit) * 100).rounded())
         let full = used >= limit
+        let low = !full && Double(used) / Double(limit) >= 0.66
+        let fill: Color = full ? MSBrand.accent : (low ? .orange : Color.primary.opacity(0.55))
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("今日免費額度")
@@ -1019,10 +973,10 @@ private struct HostedQuotaMeter: View {
                 Text("已用 \(percent)%")
                     .monospacedDigit()
                     .fontWeight(.semibold)
-                    .foregroundStyle(full ? Color.red : Color.primary)
+                    .foregroundStyle(full ? MSBrand.accent : Color.primary)
             }
             ProgressView(value: Double(used), total: Double(limit))
-                .tint(full ? .red : .green)
+                .tint(fill)
                 .accessibilityLabel("今日免費額度")
                 .accessibilityValue("已用 \(percent)%")
             Text(footnote(limit: limit))

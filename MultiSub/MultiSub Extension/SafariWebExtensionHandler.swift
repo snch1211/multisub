@@ -81,6 +81,8 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         await Translator.shared.checkIdleUnload()
         let config = MultiSubConfig.load()
         let engine = await Translator.engineStatus(config: config)
+        // A Netflix tab's content script asked: the site permission is on.
+        if message["netflixTab"] as? Bool == true { SetupProgress.markNetflixAccess() }
 
         // background.js attaches a fresh cache index to every ping request;
         // persist it so the app's cache-management tab can read it (see
@@ -443,6 +445,7 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             logger.error("\(action, privacy: .public) hosted failed: \(error.code, privacy: .public)")
             var reply: [String: Any] = ["ok": false, "error": error.code, "detail": error.message]
             if let quota = error.quota { reply["quota"] = quota.dictionary }
+            if let retryAfter = error.retryAfter { reply["retryAfter"] = retryAfter }
             return reply
         }
         if let error = error as? CloudLLMError {

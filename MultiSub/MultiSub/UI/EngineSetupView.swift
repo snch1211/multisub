@@ -328,7 +328,7 @@ struct EngineSetupView: View {
                 HStack(spacing: 12) {
                     // Never shows the saved key, not even masked: knowing it
                     // exists is all the UI needs.
-                    StatusDot(color: .green, text: "已儲存")
+                    StatusDot(color: MSBrand.ok, text: "已儲存")
                     Button("更換") { replacingKey = true }
                     Button("移除", role: .destructive) { showRemoveKeyConfirm = true }
                 }
@@ -491,7 +491,8 @@ struct EngineSetupView: View {
             }
             if let key = candidate.consentKey { consentGiven.remove(key) }
             let seconds = String(format: "%.1f", Double(result.latencyMs) / 1000)
-            feedback = .success("已儲存，可以用了（\(seconds) 秒）", detail: "「\(result.sample)」")
+            feedback = nil
+            ToastCenter.shared.show("已儲存，可以用了（\(seconds) 秒），試譯「\(result.sample)」")
             await refreshStatus()
         }
     }
@@ -530,7 +531,8 @@ struct EngineSetupView: View {
                 // The user may have switched provider while this was loading.
                 guard requestedProvider == provider else { return }
                 fullModelList = ids
-                feedback = .info("找到 \(ids.count) 個模型，已加進選單。")
+                feedback = nil
+                ToastCenter.shared.show("找到 \(ids.count) 個模型，已加進選單。")
             } catch {
                 guard requestedProvider == provider else { return }
                 feedback = .failure(error.localizedDescription)
@@ -609,7 +611,7 @@ struct EngineSetupView: View {
             case .ok: break
             }
         }
-        return Translator.isModelDownloaded(localModelID) ? .green : .secondary
+        return Translator.isModelDownloaded(localModelID) ? MSBrand.ok : .secondary
     }
 
     private func measureLocalModel() {
@@ -662,7 +664,8 @@ struct EngineSetupView: View {
             do {
                 let result = try await Translator.shared.testEngine()
                 let seconds = String(format: "%.1f", Double(result.latencyMs) / 1000)
-                feedback = .success("可以用了（\(seconds) 秒）", detail: "「\(result.sample)」")
+                feedback = nil
+                ToastCenter.shared.show("可以用了（\(seconds) 秒），試譯「\(result.sample)」")
             } catch {
                 feedback = .failure(error.localizedDescription)
             }
@@ -697,7 +700,7 @@ private struct FeedbackRow: View {
                 }
             } icon: {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(MSBrand.ok)
             }
         case .info(let text):
             Label(text, systemImage: "info.circle")

@@ -25,6 +25,68 @@ const NETFLIX_URL = /^https?:\/\/([^/]+\.)?netflix\.com\//i;
 
 let settings = MS.mergeSettings(null);
 
+// ---------------------------------------------------------------------------
+// Popup height
+// ---------------------------------------------------------------------------
+// Safari sizes the popover to the page as it opens. If the page then grows
+// or shrinks (the loading state is shorter than the rows that follow; a mode
+// switch or the display settings change the height again), Safari can leave
+// the web view shifted up inside the popover: the header cut off at the top,
+// a gap at the bottom. So the body gets a fixed height (--popup-h) before the
+// first paint: the natural height the popup had the last time it closed,
+// from localStorage. What's below the header scrolls inside #scroller. While
+// open the height only grows, once, when the content needs more room than
+// it opened with (never past POPUP_MAX_H); it never shrinks, and the next
+// opening starts at the new natural height.
+const POPUP_HEIGHT_KEY = 'multisub-popup-height';
+const POPUP_MIN_H = 260;
+const POPUP_MAX_H = 590; // Safari caps popovers at about 600 px
+const POPUP_DEFAULT_H = 430;
+
+function storedPopupHeight() {
+  try {
+    const v = Math.round(Number(localStorage.getItem(POPUP_HEIGHT_KEY)));
+    return v >= POPUP_MIN_H && v <= POPUP_MAX_H ? v : 0;
+  } catch (e) { return 0; }
+}
+
+function setPopupHeight(h) {
+  document.body.style.setProperty('--popup-h', Math.round(h) + 'px');
+}
+
+setPopupHeight(storedPopupHeight() || POPUP_DEFAULT_H);
+
+// The height everything would take with the display settings closed and
+// nothing scrolled: header + content up to the display settings + footer.
+function naturalPopupHeight() {
+  const scroller = $('scroller');
+  const content = scroller.firstElementChild;
+  const details = $('displaySettings');
+  const footer = document.querySelector('.footer');
+  const bodyTop = document.body.getBoundingClientRect().top;
+  const contentTop = content.getBoundingClientRect().top + scroller.scrollTop;
+  const lastBottom = (details.open ? details.querySelector('summary') : details).getBoundingClientRect().bottom + scroller.scrollTop;
+  const cs = getComputedStyle(content);
+  const footerGap = parseFloat(getComputedStyle(details).marginBottom) || 0;
+  return (contentTop - bodyTop) + (lastBottom - contentTop) + footerGap +
+    footer.getBoundingClientRect().height + (parseFloat(cs.paddingBottom) || 0);
+}
+
+function currentPopupHeight() {
+  return document.body.getBoundingClientRect().height;
+}
+
+// After a render: grow if the content no longer fits (once, up to the cap),
+// and remember the natural height for the next opening.
+function fitPopupHeight() {
+  if (document.body.classList.contains('loading')) return;
+  const natural = Math.ceil(naturalPopupHeight());
+  if (!(natural > 0)) return;
+  const target = Math.max(POPUP_MIN_H, Math.min(POPUP_MAX_H, natural));
+  try { localStorage.setItem(POPUP_HEIGHT_KEY, String(target)); } catch (e) { /* private mode */ }
+  if (target > currentPopupHeight() + 1) setPopupHeight(target);
+}
+
 const view = {
   tab: null,
   isNetflix: false,
@@ -115,7 +177,7 @@ function previewDisplay() {
 // growing, without a scrollbar (see popup.css). A fade along the bottom
 // edge then says there is more below; it goes once the bottom is reached.
 function updateMoreBelow() {
-  const page = document.scrollingElement || document.documentElement;
+  const page = $('scroller');
   const more = page.scrollHeight - page.clientHeight - page.scrollTop > 2;
   document.body.classList.toggle('more-below', more);
 }
@@ -126,9 +188,9 @@ function updateMoreBelow() {
 function revealDisplaySettings() {
   const details = $('displaySettings');
   if (!details.open) return;
-  const page = document.scrollingElement || document.documentElement;
+  const page = $('scroller');
   const maxTop = page.scrollHeight - page.clientHeight;
-  const top = Math.min(maxTop, details.offsetTop - 8);
+  const top = Math.min(maxTop, details.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop - 8);
   if (top <= page.scrollTop) return;
   const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   page.scrollTo({ top: top, behavior: reduce ? 'auto' : 'smooth' });
@@ -261,7 +323,9 @@ function renderStatus() {
   switch (st.status) {
     case 'waiting-tracks':
     case 'fetching':
-      setStatus('讀取字幕中…', '', null, true);
+      // MultiSub got the site permission after this page loaded; the tab
+      // reloads itself once to catch the track list (content.js).
+      setStatus(st.reloading ? '剛取得權限，重新載入頁面中…' : '讀取字幕中…', '', null, true);
       return;
     case 'ready':
       if (st.secondState === 'none') {
@@ -558,6 +622,8 @@ function renderEngineCard() {
     bar.setAttribute('aria-valuenow', String(pct));
     bar.setAttribute('aria-valuetext', '已用 ' + pct + '%');
     meter.classList.toggle('full', pct >= 100);
+    // Two thirds gone (4 of 6 credits): amber before it runs out.
+    meter.classList.toggle('low', pct >= 66 && pct < 100);
   }
   const refused = hosted && !!(view.status && view.status.errorCode === 'quota-exceeded');
   $('quotaExceededBanner').hidden = !refused;
@@ -751,8 +817,9 @@ function organizeVocabErrorText(code, detail) {
     // From the app's status (see VocabExtractionManager).
     case 'engine-not-ready': return '還沒設定 AI 引擎。在 MultiSub App 設定好後' + again;
     case 'model-not-ready': return '本機模型還沒下載。在 App 下載或改用 API Key 後' + again;
+    case 'rate-limited': return 'AI 請求太頻繁，等一分鐘再整理一次';
     case 'auth-failed':
-    case 'rate-limited':
+    case 'provider-quota':
     case 'quota-exceeded':
     case 'network':
     case 'provider-error':
@@ -853,11 +920,14 @@ function bindEvents() {
     revealDisplaySettings();
     updateMoreBelow();
   });
-  window.addEventListener('scroll', updateMoreBelow, { passive: true });
+  $('scroller').addEventListener('scroll', updateMoreBelow, { passive: true });
   window.addEventListener('resize', updateMoreBelow);
-  // Anything that changes the page's height (a status line wrapping, a
-  // banner, the vocabulary status) can change whether there is more below.
-  if (typeof ResizeObserver === 'function') new ResizeObserver(updateMoreBelow).observe(document.body);
+  // Anything that changes the content's height (a status line wrapping, a
+  // banner, the vocabulary status) can change whether there is more below,
+  // and whether the popup needs to grow.
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => { fitPopupHeight(); updateMoreBelow(); }).observe($('scroller').firstElementChild);
+  }
   $('resetDisplay').addEventListener('click', () => {
     settings = Object.assign({}, settings, { fontScale: MS.DEFAULT_SETTINGS.fontScale, bottomOffset: MS.DEFAULT_SETTINGS.bottomOffset });
     clearTimeout(saveTimer);
@@ -889,6 +959,8 @@ async function init() {
   await Promise.race([Promise.all([refreshNative(), refreshTab()]), sleep(FIRST_PING_WAIT_MS)]);
   render();
   document.body.classList.remove('loading');
+  fitPopupHeight();
+  updateMoreBelow();
   setInterval(refreshTab, STATUS_POLL_MS);
   setInterval(refreshNative, NATIVE_POLL_MS);
 }

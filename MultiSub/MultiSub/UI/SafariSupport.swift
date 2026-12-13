@@ -29,7 +29,7 @@ enum SafariExtensionState: Equatable {
     var color: Color {
         switch self {
         case .checking: return .secondary
-        case .enabled: return .green
+        case .enabled: return MSBrand.ok
         case .disabled: return .orange
         case .unknown: return .red
         }
@@ -165,5 +165,208 @@ struct SafariExtensionRow: View {
         .onChange(of: state) { _, newValue in
             if newValue == .enabled || newValue == .disabled { openError = nil }
         }
+    }
+}
+
+// MARK: - First-run setup guide (一般設定)
+
+/// The two things a first-time user must do in Safari, as numbered steps at
+/// the top of 一般設定. Each step ticks itself off: the extension's state
+/// comes from Safari, the Netflix permission from the first ping a Netflix
+/// tab sends (`SetupProgress`). 收起 hides it for good once it's done; until
+/// then it folds to one line that opens it again.
+@MainActor
+struct SetupGuideSection: View {
+    let extensionState: SafariExtensionState
+    let netflixAccessSeen: Bool
+    @Binding var collapsed: Bool
+
+    @State private var openError: String?
+
+    private var stepOneDone: Bool { extensionState.isEnabled }
+    private var stepTwoDone: Bool { netflixAccessSeen }
+    private var allDone: Bool { stepOneDone && stepTwoDone }
+    private var doneCount: Int { (stepOneDone ? 1 : 0) + (stepTwoDone ? 1 : 0) }
+
+    var body: some View {
+        if collapsed {
+            if !allDone { foldedRow }
+        } else {
+            Section {
+                SetupStepRow(
+                    number: 1, symbol: "safari", done: stepOneDone,
+                    title: "在 Safari 啟用 MultiSub",
+                    detail: "打開 Safari「設定 › 延伸功能」，勾選 MultiSub。",
+                    actionTitle: stepOneDone ? nil : "打開 Safari 設定",
+                    onAction: openSafariSettings,
+                    note: stepOneDone ? nil : (openError ?? extensionState.guidance)
+                )
+                SetupStepRow(
+                    number: 2, symbol: "hand.tap", done: stepTwoDone,
+                    title: "允許 MultiSub 讀取 Netflix",
+                    detail: "到 netflix.com，點 Safari 工具列的 MultiSub 按鈕，選「在此網站一律允許」。之後打開的影片就會有雙語字幕。",
+                    actionTitle: stepTwoDone ? nil : "在 Safari 打開 Netflix",
+                    onAction: { SafariLauncher.openNetflix() },
+                    note: nil
+                ) {
+                    if !stepTwoDone { PermissionMenuSketch() }
+                }
+            } header: {
+                HStack {
+                    Text("第一次使用")
+                    Spacer()
+                    Text(allDone ? "都設定好了" : "\(doneCount) / 2 完成")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            } footer: {
+                HStack {
+                    Spacer()
+                    Button(allDone ? "完成，收起" : "先收起") {
+                        withAnimation(.snappy) { collapsed = true }
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private func openSafariSettings() {
+        Task { openError = await SafariLauncher.openExtensionSettings() }
+    }
+
+    private var foldedRow: some View {
+        Section {
+            HStack(spacing: 10) {
+                Image(systemName: "list.number")
+                    .foregroundStyle(.secondary)
+                Text("第一次使用的設定還差 \(2 - doneCount) 步")
+                Spacer()
+                Button("展開") {
+                    withAnimation(.snappy) { collapsed = false }
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+}
+
+/// One numbered step: a badge (number, or a check once done), what to do,
+/// and the button that does it.
+@MainActor
+private struct SetupStepRow<Extra: View>: View {
+    let number: Int
+    let symbol: String
+    let done: Bool
+    let title: String
+    let detail: String
+    let actionTitle: String?
+    let onAction: () -> Void
+    let note: String?
+    @ViewBuilder var extra: () -> Extra
+
+    init(number: Int, symbol: String, done: Bool, title: String, detail: String,
+         actionTitle: String?, onAction: @escaping () -> Void, note: String?,
+         @ViewBuilder extra: @escaping () -> Extra = { EmptyView() }) {
+        self.number = number
+        self.symbol = symbol
+        self.done = done
+        self.title = title
+        self.detail = detail
+        self.actionTitle = actionTitle
+        self.onAction = onAction
+        self.note = note
+        self.extra = extra
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(done ? Color.primary.opacity(0.08) : MSBrand.accent.opacity(0.12))
+                if done {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("\(number)")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(MSBrand.accent)
+                }
+            }
+            .frame(width: 26, height: 26)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: symbol)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(done ? .secondary : .primary)
+                }
+                if !done {
+                    Text(detail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    extra()
+                        .padding(.top, 4)
+                }
+                if let note {
+                    Text(note)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            if let actionTitle {
+                Button(actionTitle, action: onAction)
+            } else {
+                Text("已完成")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("第 \(number) 步：\(title)\(done ? "，已完成" : "")")
+    }
+}
+
+/// A small drawing of what to look for after clicking the toolbar button:
+/// Safari's permission menu with 「在此網站一律允許」 picked.
+@MainActor
+private struct PermissionMenuSketch: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                BrandLogoView(scale: 0.5)
+                Text("MultiSub 想讀取 netflix.com")
+                    .font(.caption.weight(.semibold))
+            }
+            .padding(.bottom, 4)
+            menuItem("允許一天", picked: false)
+            menuItem("在此網站一律允許", picked: true)
+        }
+        .padding(8)
+        .frame(maxWidth: 240, alignment: .leading)
+        .background(.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.separator))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Safari 選單：在此網站一律允許")
+    }
+
+    private func menuItem(_ text: String, picked: Bool) -> some View {
+        Text(text)
+            .font(.caption)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(picked ? Color.white : Color.primary)
+            .background(picked ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 }

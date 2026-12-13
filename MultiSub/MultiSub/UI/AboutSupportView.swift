@@ -17,25 +17,11 @@ import SwiftUI
 struct AboutSupportView: View {
     @State private var usage: HostedUsageStats = HostedLLM.readUsage()
 
-    private static let twdRate: Double = 32.0
-
     private static var versionText: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
         return "\(version)（\(build)）"
-    }
-
-    private var formattedUSD: String {
-        String(format: "US$%.4f", usage.totalCostUsd)
-    }
-
-    private var formattedTWD: String {
-        let twd = usage.totalCostUsd * Self.twdRate
-        if twd < 1.0 && twd > 0 {
-            return String(format: "約 NT$%.1f", twd)
-        }
-        return "約 NT$\(Int(twd.rounded()))"
     }
 
     var body: some View {
@@ -60,8 +46,14 @@ struct AboutSupportView: View {
             LabeledContent("已處理字幕", value: "\(usage.totalLines.formatted()) 句")
             LabeledContent("已觀看影片", value: "\(usage.seenMovieIds.count) 部")
             LabeledContent("累計 AI 費用") {
-                Text("\(formattedUSD)（\(formattedTWD)）")
+                Text(usage.costText)
                     .monospacedDigit()
+            }
+            if let note = usage.cacheNote {
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

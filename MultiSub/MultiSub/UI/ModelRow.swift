@@ -72,7 +72,7 @@ struct ModelRow: View {
                         .buttonStyle(.borderless)
                 } else {
                     Label("已下載", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(.secondary)
                 }
             } else {
                 let resumable = hasUnfinishedDownload ?? MultiSubPaths.hasModelFiles(for: modelID)

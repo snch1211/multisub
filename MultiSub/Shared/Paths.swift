@@ -293,3 +293,23 @@ extension MultiSubPaths {
 private extension Character {
     var isASCIIDigit: Bool { ("0"..."9").contains(self) }
 }
+
+/// First-run progress the Safari extension can see and the app can't: the
+/// app's setup guide reads it to tick off 「允許存取 Netflix」 by itself.
+enum SetupProgress {
+    static var netflixAccessFile: URL {
+        MultiSubPaths.sharedRoot.appendingPathComponent("netflix-access-seen")
+    }
+
+    /// Called on a ping from a Netflix tab's content script. Written once.
+    static func markNetflixAccess() {
+        let url = netflixAccessFile
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        let stamp = String(Int(Date().timeIntervalSince1970))
+        try? stamp.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    static var netflixAccessSeen: Bool {
+        FileManager.default.fileExists(atPath: netflixAccessFile.path)
+    }
+}

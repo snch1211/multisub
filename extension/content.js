@@ -106,16 +106,29 @@
   // CDN hiccup shouldn't cost the whole episode its full-track mode, and an
   // expired URL is replaced once Netflix fetches a fresh manifest.
   const PRIMARY_FETCH_RETRY_MS = [2000, 6000];
+  // This instance started on a page that had already loaded: the usual case
+  // is Safari granting the site permission from the toolbar after the watch
+  // page opened. Netflix fetched the episode's manifest (the track list)
+  // before inject.js could see it, so no tracks will come until the next
+  // manifest. With no tracks this long after such a start, the page is
+  // reloaded once per tab and episode (LATE_RELOAD_KEY in sessionStorage).
+  const LATE_START = (() => {
+    try { return document.readyState === 'interactive' || document.readyState === 'complete'; } catch (e) { return false; }
+  })();
+  const LATE_RELOAD_AFTER_POLLS = 3; // get-tracks polls, 2 s apart
+  const LATE_RELOAD_DELAY_MS = 1500;
+  const LATE_RELOAD_KEY = 'multisub-late-reload';
   // After a fetch failure put the episode in fallback, a fresh track list
   // from Netflix gets this many more tries at the full track.
   const FALLBACK_RECOVERY_MAX = 2;
   // Errors that a different engine setup can fix: retry when it changes.
-  const ENGINE_FIXABLE_CODES = new Set(['engine-not-ready', 'consent-required', 'model-not-ready', 'auth-failed', 'native-unavailable', 'quota-exceeded']);
+  const ENGINE_FIXABLE_CODES = new Set(['engine-not-ready', 'consent-required', 'model-not-ready', 'auth-failed', 'native-unavailable', 'quota-exceeded', 'provider-quota']);
   // Errors that may clear up by themselves: retry after a pause.
   const AUTO_RETRY_CODES = new Set(['rate-limited', 'network', 'provider-error', 'native-unavailable']);
 
   const TEXT = {
     noData: '沒抓到字幕資料，請重新整理頁面（⌘R）',
+    lateReload: 'MultiSub 剛取得權限，重新載入頁面來抓字幕…',
     noSecond: (lang) => '這部片沒有官方' + MS.languageName(lang) + '字幕，可在 MultiSub 選單改用 AI 翻譯',
     toastTitle: 'MultiSub 已開啟',
     // Mode and language, e.g. 「Netflix 雙語字幕・繁體中文」.
@@ -143,6 +156,7 @@
     netflixAudioBcp47: null,
     selectTimer: null,
     trackPollTimer: null,
+    lateReloading: false, // reloadForMissedManifest() is about to reload the page
     cues: [], // primary track cues [{start, end, text}]
     primaryRetries: 0, // failed fetches of the current primary track
     primaryRetryTimer: null,
@@ -1713,6 +1727,11 @@
     let attempts = 0;
     state.trackPollTimer = setInterval(() => {
       attempts++;
+      if (!state.tracks.length && attempts === LATE_RELOAD_AFTER_POLLS && reloadForMissedManifest(movieId)) {
+        clearInterval(state.trackPollTimer);
+        state.trackPollTimer = null;
+        return;
+      }
       if (state.tracks.length || attempts > 15) {
         clearInterval(state.trackPollTimer);
         state.trackPollTimer = null;
@@ -1722,6 +1741,29 @@
       pageCommand({ type: 'get-tracks', movieId: movieId });
     }, 2000);
     pageCommand({ type: 'get-tracks', movieId: movieId });
+  }
+
+  // A late start (LATE_START) on a watch page with no tracks: reload once so
+  // inject.js is in place before Netflix fetches the manifest again. Returns
+  // whether a reload was scheduled; not again for the same episode in this
+  // tab, so a page that has no tracks for another reason doesn't loop.
+  function reloadForMissedManifest(movieId) {
+    if (!LATE_START || !settings.enabled || state.cues.length) return false;
+    let store = null;
+    try { store = window.sessionStorage || null; } catch (e) { store = null; }
+    if (!store) return false;
+    try {
+      if (store.getItem(LATE_RELOAD_KEY) === String(movieId)) return false;
+      store.setItem(LATE_RELOAD_KEY, String(movieId));
+    } catch (e) { return false; }
+    dbg('no manifest seen since a late start; reloading for', movieId);
+    state.lateReloading = true;
+    showNotice(TEXT.lateReload, LATE_RELOAD_DELAY_MS + 5000);
+    setTimeout(() => {
+      if (torn || state.urlMovieId !== movieId || state.tracks.length) { state.lateReloading = false; return; }
+      try { location.reload(); } catch (e) { state.lateReloading = false; }
+    }, LATE_RELOAD_DELAY_MS);
+    return true;
   }
 
   // ===========================================================================
@@ -1850,6 +1892,7 @@
         errorCode: state.errorCode,
         errorHint: state.errorHint,
         fallback: state.fallback,
+        reloading: !!state.lateReloading,
         secondaryTrackFound: secondaryTrackFound(),
         secondState: state.secondState,
         engineActive: state.engine ? state.engine.active || null : null,
