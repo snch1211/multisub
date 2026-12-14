@@ -101,7 +101,7 @@ struct SubtitleStyle: Codable, Equatable {
             && abs(lineHeight - Self.defaultLineHeight) < 0.001
             && boldEnabled == Self.defaultBoldEnabled
         if untouched {
-            backgroundOpacity = Self.defaultBackgroundOpacity
+            self = SubtitleStyle()
         } else {
             outlineStyle = "hard"
         }
