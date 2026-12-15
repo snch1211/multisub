@@ -8,6 +8,9 @@
 //  `.onOpenURL` can't cover) — deliberately not `.onOpenURL`.
 //
 
+#if DEBUG
+import AppKit
+#endif
 import SwiftUI
 
 @main
@@ -18,7 +21,11 @@ struct MultiSubApp: App {
     @State private var configStore = ConfigStore()
     @State private var modelDownloadManager: ModelDownloadManager
     @State private var vocabExtractionManager: VocabExtractionManager
-    #if !APP_STORE
+    #if APP_STORE
+    // Mac App Store voluntary Consumable Tip Jar (StoreKit 2). Initialized at
+    // launch so `Transaction.updates` finishes any pending/interrupted tips.
+    @State private var tipJar = TipJarStore()
+    #else
     // Direct (DMG) builds only: the App Store build updates through the
     // App Store and must not contain a self-updater.
     @State private var updateChecker = UpdateChecker()
@@ -67,13 +74,43 @@ struct MultiSubApp: App {
             .environment(modelDownloadManager)
             .environment(vocabExtractionManager)
         #if APP_STORE
-        return view
+        let channelView = view
+            .environment(tipJar)
         #else
-        return view
+        let channelView = view
             .environment(updateChecker)
             .environment(updateDownloadManager)
         #endif
+
+        #if DEBUG
+        return channelView
+            .preferredColorScheme(Self.debugColorScheme)
+            .onAppear { Self.applyDebugAppearanceIfRequested() }
+        #else
+        return channelView
+        #endif
     }
+
+    #if DEBUG
+    private static var debugColorScheme: ColorScheme? {
+        switch ProcessInfo.processInfo.environment["MULTISUB_PREVIEW_APPEARANCE"]?.lowercased() {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
+
+    private static func applyDebugAppearanceIfRequested() {
+        switch ProcessInfo.processInfo.environment["MULTISUB_PREVIEW_APPEARANCE"]?.lowercased() {
+        case "light":
+            NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark":
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+        default:
+            break
+        }
+    }
+    #endif
 }
 
 /// Gives `AppDelegate` this window's `openWindow` action, so a

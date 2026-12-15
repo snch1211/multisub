@@ -85,5 +85,118 @@ test('every accepted address names the same server in the popup (WHATWG) and in 
   if (mismatches.length) throw new Error(mismatches.join('\n     '));
 });
 
+// MARK: - App Store StoreKit 2 Tip Jar checks (-D APP_STORE)
+
+const TIPJAR_OUT = path.join(HERE, '.build', 'tipjar-checks');
+const TIPJAR_SOURCES = [
+  path.join(SHARED, 'AppIdentity.swift'),
+  path.resolve(HERE, '../../MultiSub/MultiSub/UI/TipJarStore.swift'),
+  path.join(HERE, 'tipjar.swift'),
+];
+const tipBuild = spawnSync('xcrun', ['swiftc', '-swift-version', '5', '-target', arch + '-apple-macos15.0',
+  '-D', 'APP_STORE', ...TIPJAR_SOURCES, '-o', TIPJAR_OUT], { encoding: 'utf8' });
+if (tipBuild.status !== 0) {
+  failed++;
+  console.log('FAIL tip jar checks did not build under -D APP_STORE\n' + String(tipBuild.stderr || tipBuild.error || '').trim());
+} else {
+  const tipRun = spawnSync(TIPJAR_OUT, [], { encoding: 'utf8', timeout: 60000 });
+  let tipResult = null;
+  for (const line of String(tipRun.stdout || '').split('\n')) {
+    if (line.startsWith('RESULT ')) tipResult = JSON.parse(line.slice(7));
+    else if (line) console.log(line);
+  }
+  if (tipRun.stderr) console.log(String(tipRun.stderr).trim());
+  if (!tipResult) {
+    failed++;
+    console.log('FAIL tip jar checks stopped early' + (tipRun.signal ? ' (killed by ' + tipRun.signal + ')' : ''));
+  } else {
+    passed += tipResult.passed;
+    failed += tipResult.failed;
+  }
+}
+
+// Strips `#if !APP_STORE` branches (keeping their `#else` branch, if any) so we
+// can verify what survives under `-D APP_STORE`.
+function activeAppStoreCode(src) {
+  const lines = src.split('\n');
+  const out = [];
+  const stack = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^#if\s+!APP_STORE\b/.test(trimmed)) {
+      stack.push({ active: false, isNotAppStore: true });
+      continue;
+    }
+    if (/^#if\b/.test(trimmed)) {
+      stack.push({ active: true, isNotAppStore: false });
+      out.push(line);
+      continue;
+    }
+    if (/^#else\b/.test(trimmed) && stack.length > 0) {
+      const top = stack[stack.length - 1];
+      if (top.isNotAppStore) {
+        top.active = true;
+        continue;
+      }
+      out.push(line);
+      continue;
+    }
+    if (/^#endif\b/.test(trimmed) && stack.length > 0) {
+      const top = stack.pop();
+      if (!top.isNotAppStore) out.push(line);
+      continue;
+    }
+    if (stack.every((s) => s.active)) out.push(line);
+  }
+  return out.join('\n');
+}
+
+test('Guideline 3.1.1: #if APP_STORE compiles out all external donation links and Buy Me a Coffee references', () => {
+  const files = [
+    path.resolve(HERE, '../../MultiSub/Shared/AppIdentity.swift'),
+    path.resolve(HERE, '../../MultiSub/MultiSub/UI/AboutSupportView.swift'),
+    path.resolve(HERE, '../../MultiSub/MultiSub/UI/TipJarStore.swift'),
+  ];
+  const forbidden = [/buymeacoffee/i, /buy\s+me\s+a\s+coffee/i, /supportCoffeeURL/, /patreon|ko-fi|paypal/i];
+  for (const file of files) {
+    const raw = fs.readFileSync(file, 'utf8');
+    // Strip comments so explanatory doc comments mentioning compliance don't false-positive.
+    const active = activeAppStoreCode(raw).replace(/\/\/.*$/gm, '');
+    for (const re of forbidden) {
+      if (re.test(active)) {
+        throw new Error(`${path.basename(file)} still matches ${re} under APP_STORE`);
+      }
+    }
+  }
+});
+
+test('MultiSub.storekit defines the 3 consumable tip products and is excluded from Release resources', () => {
+  const storekitPath = path.resolve(HERE, '../../MultiSub/MultiSub/MultiSub.storekit');
+  const config = JSON.parse(fs.readFileSync(storekitPath, 'utf8'));
+  const ids = (config.products || []).map((p) => p.productID);
+  const expected = [
+    'com.ncchen.multisub.tip.small',
+    'com.ncchen.multisub.tip.medium',
+    'com.ncchen.multisub.tip.large',
+  ];
+  if (JSON.stringify(ids) !== JSON.stringify(expected)) {
+    throw new Error(`unexpected .storekit product IDs: ${JSON.stringify(ids)}`);
+  }
+  for (const p of config.products) {
+    if (p.type !== 'Consumable') throw new Error(`${p.productID} type is ${p.type}, want Consumable`);
+    const zh = (p.localizations || []).find((l) => l.locale === 'zh_Hant');
+    if (!zh || !zh.displayName || !zh.description) {
+      throw new Error(`${p.productID} missing zh_Hant localization`);
+    }
+  }
+  if (config.settings && config.settings._developerTeamID) {
+    throw new Error('_developerTeamID must stay empty in tracked .storekit file');
+  }
+  const pbxproj = fs.readFileSync(path.resolve(HERE, '../../MultiSub/MultiSub.xcodeproj/project.pbxproj'), 'utf8');
+  if (/MultiSub\.storekit in Resources/.test(pbxproj)) {
+    throw new Error('MultiSub.storekit must NOT be in PBXResourcesBuildPhase');
+  }
+});
+
 console.log('\n' + passed + ' tests passed' + (failed ? ', ' + failed + ' FAILED' : ''));
 process.exit(failed ? 1 : 0);
