@@ -34,6 +34,14 @@ final class AppRouter {
     init(vocab: VocabExtractionManager) {
         self.vocab = vocab
         self.selection = .general
+        #if DEBUG
+        switch ProcessInfo.processInfo.environment["MULTISUB_INITIAL_TAB"]?.lowercased() {
+        case "about": self.selection = .about
+        case "styles": self.selection = .styles
+        case "vocab": self.selection = .vocab
+        default: break
+        }
+        #endif
         NotificationCenter.default.addObserver(
             forName: .multiSubOpenURL, object: nil, queue: .main
         ) { [weak self] note in

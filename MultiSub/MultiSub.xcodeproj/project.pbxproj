@@ -51,6 +51,7 @@
 		4D58000000000000000C0202 /* EngineSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0201 /* EngineSetupView.swift */; };
 		4D58000000000000000C0302 /* SafariSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0301 /* SafariSupport.swift */; };
 		4D58000000000000000C0402 /* AboutSupportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0401 /* AboutSupportView.swift */; };
+		4D58000000000000000C0502 /* TipJarStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0501 /* TipJarStore.swift */; };
 		4D580000000000000000AC1A /* SubtitleStylesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AC0A /* SubtitleStylesView.swift */; };
 		4D580000000000000000AC1B /* CacheManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AC0B /* CacheManagementView.swift */; };
 		4D580000000000000000AC1C /* VocabularyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AC0C /* VocabularyView.swift */; };
@@ -163,6 +164,8 @@
 		4D58000000000000000C0201 /* EngineSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineSetupView.swift; sourceTree = "<group>"; };
 		4D58000000000000000C0301 /* SafariSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariSupport.swift; sourceTree = "<group>"; };
 		4D58000000000000000C0401 /* AboutSupportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutSupportView.swift; sourceTree = "<group>"; };
+		4D58000000000000000C0501 /* TipJarStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TipJarStore.swift; sourceTree = "<group>"; };
+		4D58000000000000000C0601 /* MultiSub.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = MultiSub.storekit; sourceTree = "<group>"; };
 		4D580000000000000000AC0A /* SubtitleStylesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleStylesView.swift; sourceTree = "<group>"; };
 		4D580000000000000000AC0B /* CacheManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CacheManagementView.swift; sourceTree = "<group>"; };
 		4D580000000000000000AC0C /* VocabularyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyView.swift; sourceTree = "<group>"; };
@@ -251,6 +254,7 @@
 				4D580000000000000000AC00 /* UI */,
 				22F5F6652FF6D34E00A10F74 /* Assets.xcassets */,
 				22F5F6672FF6D34E00A10F74 /* Info.plist */,
+				4D58000000000000000C0601 /* MultiSub.storekit */,
 				22F5F6562FF6D34D00A10F74 /* Resources */,
 			);
 			path = MultiSub;
@@ -284,6 +288,7 @@
 				4D58000000000000000C0201 /* EngineSetupView.swift */,
 				4D58000000000000000C0301 /* SafariSupport.swift */,
 				4D58000000000000000C0401 /* AboutSupportView.swift */,
+				4D58000000000000000C0501 /* TipJarStore.swift */,
 				4D580000000000000000AC09 /* GeneralSettingsView.swift */,
 				4D580000000000000000AC0A /* SubtitleStylesView.swift */,
 				4D580000000000000000AC0B /* CacheManagementView.swift */,
@@ -423,6 +428,9 @@
 							com.apple.ApplicationGroups.macOS = {
 								enabled = 1;
 							};
+							com.apple.InAppPurchase = {
+								enabled = 1;
+							};
 						};
 					};
 					22F5F66B2FF6D34E00A10F74 = {
@@ -537,6 +545,7 @@
 				4D58000000000000000C0202 /* EngineSetupView.swift in Sources */,
 				4D58000000000000000C0302 /* SafariSupport.swift in Sources */,
 				4D58000000000000000C0402 /* AboutSupportView.swift in Sources */,
+				4D58000000000000000C0502 /* TipJarStore.swift in Sources */,
 				4D580000000000000000AC19 /* GeneralSettingsView.swift in Sources */,
 				4D580000000000000000AC1A /* SubtitleStylesView.swift in Sources */,
 				4D580000000000000000AC1B /* CacheManagementView.swift in Sources */,
