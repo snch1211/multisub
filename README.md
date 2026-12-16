@@ -20,6 +20,7 @@
 <p align="center">
   <a href="https://snch1211.github.io/multisub/">官方網站</a> ·
   <a href="https://github.com/ncchen99/Multisub/releases/latest">下載 DMG</a> ·
+  <a href="https://chromewebstore.google.com/detail/hcnghmmhpelilcegegddhklajlgdmcfm">Chrome 版本</a> ·
   <a href="PRIVACY.md">隱私權政策</a>
 </p>
 
@@ -64,6 +65,14 @@
   ```
 
 - **GitHub Releases**：下載 [`MultiSub-<版本>.dmg`](https://github.com/ncchen99/Multisub/releases/latest)，把 MultiSub 拖進「應用程式」。DMG 已經過 Apple 公證，直接打開就好。
+
+### Chrome 版本（Windows / macOS）
+
+若使用 Google Chrome（或 Edge、Brave 等 Chromium 核心瀏覽器），可直接從 Chrome 線上應用程式商店安裝跨平台版本（原始碼見 [ncchen99/Multisub-Chrome](https://github.com/ncchen99/Multisub-Chrome)）：
+
+<p>
+  <a href="https://chromewebstore.google.com/detail/hcnghmmhpelilcegegddhklajlgdmcfm"><img src="https://developer.chrome.com/static/docs/webstore/branding/image/iNEddTyWiMfLSwFD6qGq.png" height="58" alt="Available in the Chrome Web Store"></a>
+</p>
 
 ### 系統需求
 
