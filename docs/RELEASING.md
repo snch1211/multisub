@@ -138,7 +138,7 @@ brew developer off
 ./scripts/archive-appstore.sh --upload
 ```
 
-上傳完到 App Store Connect 選這個 build 送審。App Store 版不含自動更新，用的是 `MultiSub-AppStore.entitlements`，這些腳本會自己切換。
+上傳完等 Apple 處理幾分鐘，到 App Store Connect 按 macOS App 旁的 + 新增這一版，選這個 build，「此版本的新增功能」照 [`docs/app-store/listing.md`](app-store/listing.md) 的「新功能」填（先把那段改成這一版的內容），然後送審。發布方式設成審查通過後自動發佈。App Store 版不含自動更新，用的是 `MultiSub-AppStore.entitlements`，這些腳本會自己切換。
 
 ## 出問題時
 

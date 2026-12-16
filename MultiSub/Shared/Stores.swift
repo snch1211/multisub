@@ -63,10 +63,34 @@ enum CacheSync {
     static var indexFile: URL { MultiSubPaths.sharedRoot.appendingPathComponent("cache-index.json") }
     static var deleteRequestFile: URL { MultiSubPaths.sharedRoot.appendingPathComponent("cache-delete-request.json") }
 
-    static func writeIndex(_ entries: [CacheEntry]) {
+    /// P-2: `ping` arrives every few seconds with the same index. An
+    /// unchanged index isn't rewritten; its modification date (what the app
+    /// shows as "synced at") is only bumped, at most once a minute.
+    static func writeIndex(_ entries: [CacheEntry], now: Date = Date()) {
         guard let data = try? JSONEncoder().encode(entries) else { return }
-        try? data.write(to: indexFile, options: .atomic)
+        let url = indexFile
+        indexLock.lock()
+        defer { indexLock.unlock() }
+        if data == lastIndexData, FileManager.default.fileExists(atPath: url.path) {
+            if now.timeIntervalSince(lastIndexTouch) >= indexTouchInterval {
+                try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: url.path)
+                lastIndexTouch = now
+            }
+            return
+        }
+        do {
+            try data.write(to: url, options: .atomic)
+            lastIndexData = data
+            lastIndexTouch = now
+        } catch {
+            lastIndexData = nil
+        }
     }
+
+    private static let indexLock = NSLock()
+    nonisolated(unsafe) private static var lastIndexData: Data?
+    nonisolated(unsafe) private static var lastIndexTouch: Date = .distantPast
+    static let indexTouchInterval: TimeInterval = 60
 
     /// Called by the app. Also returns when the index was last written, so
     /// the app can show the user how stale the snapshot is.

@@ -56,7 +56,7 @@ if [ "${1:-}" = "--release" ]; then
     exit 1
   fi
 
-  echo "▶︎ (1/4) Archive（Release，team $TEAM_ID，第一次或大改動可能要幾分鐘）…"
+  echo "▶︎ (1/4) Archive（Release，team ${TEAM_ID}，第一次或大改動可能要幾分鐘）…"
   rm -rf "$ARCHIVE"
   xcodebuild -project MultiSub.xcodeproj -scheme MultiSub -configuration Release \
     -archivePath "$ARCHIVE" ENABLE_DEBUG_DYLIB=NO CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
@@ -108,7 +108,7 @@ EOF
   SIGN_INFO="$(codesign -dvv "$OUT_DIR/MultiSub.app" 2>&1)"
   SIGNER="$(awk -F= '/^Authority=/{print $2; exit}' <<<"$SIGN_INFO")"
   case "$SIGNER" in
-    "Developer ID Application:"*) echo "  ✓ 簽章有效（$SIGNER）" ;;
+    "Developer ID Application:"*) echo "  ✓ 簽章有效（${SIGNER}）" ;;
     *) echo "✗ 不是 Developer ID 簽章（${SIGNER:-未簽章}），無法公證"; exit 1 ;;
   esac
   grep -q 'flags=.*runtime' <<<"$SIGN_INFO" \

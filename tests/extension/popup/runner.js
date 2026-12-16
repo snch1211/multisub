@@ -28,7 +28,7 @@ function engine() {
 // Copies the popup and the test scripts into a temp dir and returns the
 // popup's file URL with the scenario config in the hash.
 function stage(dir, ext, cfg) {
-  for (const f of ['popup.css', 'popup.js', 'shared.js']) fs.copyFileSync(path.join(ext, f), path.join(dir, f));
+  for (const f of ['popup.css', 'popup.js', 'shared.js', 'ui-select.js', 'ui-select.css', 'lucide-sprite.svg']) fs.copyFileSync(path.join(ext, f), path.join(dir, f));
   fs.copyFileSync(path.join(HERE, 'mock.js'), path.join(dir, 'mock.js'));
   fs.copyFileSync(path.join(HERE, 'driver.js'), path.join(dir, 'driver.js'));
   const html = fs.readFileSync(path.join(ext, 'popup.html'), 'utf8')

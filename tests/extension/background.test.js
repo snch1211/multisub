@@ -13,6 +13,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Fresh background page with a scripted native side.
 function boot(native, scale = 1, opts = {}) {
   const store = {};
+  const fullReads = { n: 0 };
   const storageChanged = makeEvent();
   const onConnect = makeEvent();
   const onMessage = makeEvent();
@@ -34,7 +35,7 @@ function boot(native, scale = 1, opts = {}) {
       onChanged: storageChanged,
       local: {
         async get(key) {
-          if (key == null) return JSON.parse(JSON.stringify(store));
+          if (key == null) { fullReads.n++; return JSON.parse(JSON.stringify(store)); }
           const out = {};
           for (const k of [].concat(key)) if (k in store) out[k] = JSON.parse(JSON.stringify(store[k]));
           return out;
@@ -46,7 +47,15 @@ function boot(native, scale = 1, opts = {}) {
             storageChanged.fire({ [k]: { oldValue, newValue: store[k] } }, 'local');
           }
         },
-        async remove(keys) { for (const k of [].concat(keys)) delete store[k]; }
+        async remove(keys) {
+          const changes = {};
+          for (const k of [].concat(keys)) {
+            if (!(k in store)) continue;
+            changes[k] = { oldValue: store[k] };
+            delete store[k];
+          }
+          if (Object.keys(changes).length) storageChanged.fire(changes, 'local');
+        }
       }
     }
   };
@@ -97,7 +106,7 @@ function boot(native, scale = 1, opts = {}) {
       if (!keepOpen) respond(undefined);
     });
   }
-  return { store, calls, events, connect, request, stats: () => ({ maxInflight }), ctx };
+  return { store, calls, events, connect, request, stats: () => ({ maxInflight }), ctx, fullReads, browser };
 }
 
 const engine = (active) => ({ configured: 'auto', active, provider: 'anthropic', providerName: 'Anthropic', model: 'claude-haiku-5-5', hasKey: active === 'cloud' });
@@ -252,7 +261,7 @@ async function test(name, fn) {
       if (msg.action === 'ping') return { ok: true, engine: engine('local') };
       if (msg.action === 'annotate') {
         attempts++;
-        if (attempts === 1) return { ok: false, error: 'rate-limited' };
+        if (attempts === 1) return { ok: false, error: 'rate-limited', retryAfter: 1 };
         return { ok: true, annotations: msg.lines.map(() => []) };
       }
       return { ok: false };
@@ -330,7 +339,7 @@ async function test(name, fn) {
     assert.deepEqual(c.posted.find((m) => m.kind === 'translate'), { type: 'line-result', kind: 'translate', text: 'Hello', result: '你好' });
     assert.deepEqual(c.posted.find((m) => m.kind === 'annotate').result, [{ term: 'adamant', gloss: '堅決' }]);
     const annCall = bg.calls.find((m) => m.action === 'annotate');
-    assert.deepEqual(annCall, { action: 'annotate', lines: ['He was adamant.'], context: [], reference: [null], sourceLang: 'en', targetLang: 'zh-TW', level: 'B1' });
+    assert.deepEqual(annCall, { action: 'annotate', movieId: '', lines: ['He was adamant.'], context: [], reference: [null], sourceLang: 'en', targetLang: 'zh-TW', level: 'B1' });
     c.send({ type: 'line', kind: 'translate', text: 'Hello', targetLang: 'zh-TW' });
     await sleep(20);
     assert.equal(bg.calls.filter((m) => m.action === 'translate').length, 1);
@@ -692,6 +701,176 @@ async function test(name, fn) {
     c.send({ type: 'line', kind: 'translate', text: 'blocked', targetLang: 'zh-TW' });
     await sleep(40);
     assert.equal(bg.calls.filter((m) => m.action === 'translate' && m.lines[0] === 'blocked').length, 2, "'' is not kept in the line cache");
+  });
+
+  await test('hosted engine profile (4 workers, 24-line batches), movieId/totalCues, and quota-exceeded fatal stop', async () => {
+    let inflight = 0, peak = 0;
+    const hosted = Object.assign(engine('hosted'), { active: 'hosted' });
+    const bg = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: hosted, prefs: null };
+      if (msg.action === 'translate') {
+        inflight++; peak = Math.max(peak, inflight);
+        await sleep(20);
+        inflight--;
+        return { ok: true, translations: msg.lines.map((l) => 'H(' + l + ')') };
+      }
+      return { ok: false };
+    });
+    const c = bg.connect();
+    c.send({ type: 'job', kind: 'translate', movieId: '777', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(96), referenceLines: null, starts: starts(96), startIndex: 0 });
+    await c.waitFor((m) => m.type === 'done', 5000);
+    const trCalls = bg.calls.filter((m) => m.action === 'translate');
+    assert.equal(trCalls.length, 4);
+    assert.ok(trCalls.every((m) => m.movieId === '777' && m.totalCues === 96 && m.lines.length === 24));
+    assert.equal(peak, 4, 'hosted profile runs 4 concurrent workers');
+
+    // quota-exceeded is fatal: stops immediately with no retries
+    let qCalls = 0;
+    const bgQuota = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: hosted, prefs: null };
+      if (msg.action === 'translate') { qCalls++; return { ok: false, error: 'quota-exceeded', detail: '今日額度已滿' }; }
+      return { ok: false };
+    });
+    const cq = bgQuota.connect();
+    cq.send({ type: 'job', kind: 'translate', movieId: '778', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(24), referenceLines: null, starts: starts(24), startIndex: 0 });
+    const err = await cq.waitFor((m) => m.type === 'error', 3000);
+    assert.equal(err.code, 'quota-exceeded');
+    assert.equal(qCalls, 1, 'quota-exceeded must not retry');
+  });
+
+  await test('429 rate-limited (per-minute limit): every worker waits Retry-After, no chunk is lost, no error shown', async () => {
+    const hosted = Object.assign(engine('hosted'), { active: 'hosted' });
+    let limitedUntil = 0, refusedWhileLimited = 0, sentWhileLimited = 0, calls = 0;
+    const bg = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: hosted, prefs: null };
+      if (msg.action === 'translate') {
+        calls++;
+        const now = Date.now();
+        if (calls === 3) { limitedUntil = now + 400; refusedWhileLimited++; return { ok: false, error: 'rate-limited', detail: '請求太頻繁', retryAfter: 40 }; }
+        if (now < limitedUntil) { sentWhileLimited++; return { ok: false, error: 'rate-limited', retryAfter: 40 }; }
+        await sleep(10);
+        return { ok: true, translations: msg.lines.map((l) => 'H(' + l + ')') };
+      }
+      return { ok: false };
+    }, 0.01); // Retry-After 40 s -> about 0.4 s here
+    const c = bg.connect();
+    c.send({ type: 'job', kind: 'translate', movieId: '779', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(24 * 8), referenceLines: null, starts: starts(24 * 8), startIndex: 0 });
+    const done = await c.waitFor((m) => m.type === 'done', 8000);
+    assert.ok(!done.partial, 'nothing missing');
+    assert.ok(!c.posted.some((m) => m.type === 'error'));
+    assert.equal(refusedWhileLimited, 1);
+    // The other three workers were already in flight when the 429 came, but
+    // none sends a new request inside the window.
+    assert.ok(sentWhileLimited <= 3, 'requests inside the Retry-After window: ' + sentWhileLimited);
+
+    // A limit that never lifts: the chunk gives up after the rate-limit
+    // retries and the tab is told 'rate-limited' (it retries later itself).
+    let n = 0;
+    const bg2 = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: hosted, prefs: null };
+      if (msg.action === 'translate') { n++; return { ok: false, error: 'rate-limited', retryAfter: 2 }; }
+      return { ok: false };
+    }, 0.01);
+    const c2 = bg2.connect();
+    c2.send({ type: 'job', kind: 'translate', movieId: '780', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(24), referenceLines: null, starts: starts(24), startIndex: 0 });
+    const err = await c2.waitFor((m) => m.type === 'error', 8000);
+    assert.equal(err.code, 'rate-limited');
+    assert.equal(n, 5, 'one try and four rate-limit retries');
+  });
+
+  await test('built-in AI pacing: a burst of cached replies never exceeds the server\'s 60 requests a minute', async () => {
+    const hosted = Object.assign(engine('hosted'), { active: 'hosted' });
+    const sentAt = [];
+    const bg = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: hosted, prefs: null };
+      if (msg.action === 'translate') { sentAt.push(Date.now()); return { ok: true, translations: msg.lines.map((l) => 'C(' + l + ')') }; }
+      return { ok: false };
+    }, 0.02); // 1.25 s spacing -> 25 ms
+    const c = bg.connect();
+    c.send({ type: 'job', kind: 'translate', movieId: '781', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(24 * 40), referenceLines: null, starts: starts(24 * 40), startIndex: 0 });
+    await c.waitFor((m) => m.type === 'done', 10000);
+    assert.equal(sentAt.length, 40);
+    // In any window of one scaled minute (60 s * 0.02 = 1.2 s), at most 58.
+    // With 40 requests, check the spacing after the burst instead.
+    const afterBurst = sentAt.slice(10);
+    const span = afterBurst[afterBurst.length - 1] - afterBurst[0];
+    assert.ok(span >= (afterBurst.length - 1) * 25 * 0.8, 'paced after the first 10, span ' + span + ' ms');
+  });
+
+  await test('P-1/P-8: the ping cache index reads all of storage once, then follows storage.onChanged', async () => {
+    const bg = boot(async (msg) => (msg.action === 'ping' ? { ok: true, engine: engine('cloud') } : { ok: true }));
+    const local = bg.browser.storage.local;
+    await local.set({ 'ms:81:zh-TW:en': { v: 1, translations: ['a', 'b', 'c'], savedAt: 100 } });
+    await local.set({ 'mstitle:81:zh-TW:en': { seriesTitle: 'Show', episodeTitle: 'E1', seasonNumber: 1 } });
+    await bg.request({ type: 'ping-native' });
+    const reads = bg.fullReads.n;
+    const indexOf = () => bg.calls.filter((m) => m.action === 'ping').pop().cacheIndex;
+    const first = JSON.stringify(indexOf());
+    for (let i = 0; i < 5; i++) {
+      await bg.request({ type: 'ping-native' });
+      assert.equal(JSON.stringify(indexOf()), first);
+    }
+    assert.equal(bg.fullReads.n, reads, 'no further storage.local.get(null) for repeated pings');
+
+    // Writes and removals keep it identical to a fresh full scan.
+    await local.set({ 'ms:82:ja:en': { v: 1, translations: ['x', 'y'], savedAt: 200 } });
+    await local.remove(['mstitle:81:zh-TW:en']);
+    await local.set({ 'ms:an:82:ja:en': { v: 1, level: 'B1', annotations: [[], []], savedAt: 300 } });
+    await bg.request({ type: 'ping-native' });
+    const sortRows = (rows) => JSON.stringify(rows.slice().sort((x, y) => (x.movieId + x.targetLang).localeCompare(y.movieId + y.targetLang)));
+    assert.equal(sortRows(indexOf()), sortRows(bg.ctx.buildCacheIndex(JSON.parse(JSON.stringify(bg.store)))));
+    assert.equal(indexOf().find((r) => r.movieId === '81').seriesTitle, null, 'removed title metadata is gone');
+    assert.equal(bg.fullReads.n, reads, 'still no second full read');
+
+    // pruneCache reuses the summaries: stale schema entries go, no full read.
+    await local.set({ 'ms:old:zh-TW:en': { v: 0, translations: ['x'], savedAt: 1 } });
+    await bg.ctx.pruneCache();
+    assert.ok(!('ms:old:zh-TW:en' in bg.store));
+    assert.equal(bg.fullReads.n, reads);
+  });
+
+  await test('C-1: a DOM-fallback line without a real title id never sends a placeholder movieId', async () => {
+    const bg = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: engine('hosted') };
+      if (msg.action === 'translate') return { ok: false, error: 'bad-request', detail: 'no id' };
+      return { ok: true };
+    });
+    const c = bg.connect();
+    c.send({ type: 'line', kind: 'translate', text: 'Hello there', targetLang: 'zh-TW', movieId: '' });
+    await c.waitFor((m) => m.type === 'line-result');
+    const sent = bg.calls.filter((m) => m.action === 'translate');
+    assert.ok(sent.every((m) => m.movieId !== 'unknown' && m.movieId !== 'fallback'));
+  });
+
+  await test('H-3: the popup consent and engine-use-hosted forward only their own fields', async () => {
+    const bg = boot(async (msg) => (msg.action === 'hosted-consent' ? { ok: true, engine: engine('hosted') } : { ok: true }));
+    await bg.request({ type: 'hosted-consent', accepted: true, extra: 'x' });
+    await bg.request({ type: 'engine-use-hosted', consentAccepted: true });
+    const consent = bg.calls.find((m) => m.action === 'hosted-consent');
+    assert.deepEqual(JSON.parse(JSON.stringify(consent)), { action: 'hosted-consent', accepted: true });
+    assert.equal(bg.calls.find((m) => m.action === 'engine-use-hosted').consentAccepted, true);
+  });
+
+  await test('P-7: per-episode cache writes are throttled while a job runs and flushed at the end', async () => {
+    let writes = 0;
+    const bg = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: engine('cloud') };
+      if (msg.action === 'extract-glossary') return { ok: true, glossary: {} };
+      if (msg.action === 'translate') { await sleep(15); return { ok: true, translations: msg.lines.map((l) => 'T' + l) }; }
+      return { ok: true };
+    });
+    bg.browser.storage.onChanged.addListener((changes) => { if (changes['ms:91:zh-TW:en']) writes++; });
+    const c = bg.connect();
+    c.send({ type: 'job', kind: 'translate', movieId: '91', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(240), referenceLines: new Array(240).fill(null), starts: starts(240), startIndex: 0 });
+    await c.waitFor((m) => m.type === 'done', 8000);
+    assert.ok(writes >= 1 && writes <= 3, 'writes: ' + writes);
+    assert.equal(bg.store['ms:91:zh-TW:en'].translations.filter((t) => t != null).length, 240, 'final state flushed');
   });
 
   await test('boot diagnostics: with shared.js missing, the popup learns why instead of getting no answer', async () => {

@@ -246,7 +246,8 @@ final class VocabExtractionManager {
         defer { transcripts[movieId] = nil }
         do {
             let words = try await Translator.shared.extractVocabulary(
-                lines: pending.lines, targetLang: pending.targetLang
+                lines: pending.lines, targetLang: pending.targetLang,
+                movieId: movieId, totalCues: pending.lines.count
             ) { [self] done, total in
                 // Held only while the extraction runs; the manager lives
                 // for the whole app anyway.
@@ -439,6 +440,8 @@ final class VocabExtractionManager {
     /// view. Throws `TranslatorError` when none can run.
     static func engineDescription() throws -> String {
         switch try Translator.resolveEngine(config: MultiSubConfig.load()) {
+        case .hosted:
+            return "MultiSub 免費內建 AI"
         case .local(let modelID):
             return "本機模型（\(ModelCatalog.displayName(for: modelID))）"
         case .cloud(let client):
@@ -449,6 +452,7 @@ final class VocabExtractionManager {
     /// The stable code the popup maps to its own wording.
     static func code(for error: Error) -> String {
         if let error = error as? TranslatorError { return error.code }
+        if let error = error as? HostedLLMError { return error.code }
         if let error = error as? CloudLLMError { return error.code }
         return failedCode
     }

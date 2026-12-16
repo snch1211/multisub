@@ -44,10 +44,12 @@ onboarding or the popup), and can switch at any time from the popup.
 
 ### Per mode
 
-* `netflix` — both lines come straight from Netflix. Each track is rendered on
-  its own timeline (no alignment), so nothing is lost when Netflix splits lines
-  differently between languages. If Netflix has no track in the target
-  language, the overlay says so and the popup offers to switch to `translate`.
+* `netflix` — both lines come straight from Netflix. Second-language cue
+  boundaries within 0.6 s of an overlapping primary cue are snapped to the
+  primary cue's timing (`MS.snapSecondCues`) so paired lines appear and
+  disappear together without dropping or merging lines; larger differences keep
+  their own timing. If Netflix has no track in the target language, the overlay
+  says so and the popup offers to switch to `translate`.
 * `translate` — the primary track is translated in batches. The official
   second-language track, when present, is aligned to the primary cues and used
   only as a terminology reference (names, recurring terms), never copied.

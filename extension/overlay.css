@@ -39,13 +39,13 @@
   /* The style is user-adjustable from the app (MultiSubConfig.styles);
      content.js sets these variables in applySettingsToOverlay(). Both lines
      share every variable so the stacked merged layout reads as one style. */
-  background: var(--multisub-bg, rgba(0, 0, 0, 0.5));
+  background: var(--multisub-bg, transparent);
   color: var(--multisub-color, #fff);
   font-family: var(--multisub-font, "Netflix Sans", "Helvetica Neue", "PingFang TC", "Noto Sans TC", sans-serif);
   font-size: calc(2.4vw * var(--multisub-font-scale, 1));
   font-weight: var(--multisub-font-weight, normal);
   text-align: center;
-  text-shadow: var(--multisub-outline, 0 0 4px rgba(0, 0, 0, 0.9));
+  text-shadow: var(--multisub-outline, 0 0 0.04em rgba(0, 0, 0, 0.95), 0 0 0.3em rgba(0, 0, 0, 0.5));
 }
 
 /* The second-language line (#multisub-text under the original, ours or
@@ -58,6 +58,19 @@
    slider. */
 #multisub-overlay.multisub-two-lines #multisub-text {
   font-size: calc(2.4vw * var(--multisub-font-scale, 1) * var(--multisub-second-scale, 0.8));
+}
+
+/* Keeps the upper (original) line from dropping down and bouncing back up
+   when the second-language line temporarily has no cue (e.g. a cue whose
+   timing differs by more than the snap window, or an AI translation still
+   arriving). */
+#multisub-overlay.multisub-reserve-second::after {
+  content: "\00A0";
+  display: block;
+  visibility: hidden;
+  padding: 0.08em 0.45em;
+  font-size: calc(2.4vw * var(--multisub-font-scale, 1) * var(--multisub-second-scale, 0.8));
+  line-height: 1.2;
 }
 
 #multisub-text .ms-line, #multisub-original .ms-line {
@@ -79,9 +92,10 @@
 
 /* Annotate mode: a term in the original line gets a quiet dotted underline
    in its own colour, followed by the gloss in a smaller accent-coloured span.
-   The gloss keeps the line's outline (a blur-free text-shadow, see
-   content.js's outlineShadow()), since a blurred shadow smears glyphs this
-   small. */
+   The gloss sets the line's outline (shared.js's outlineShadow()) again
+   instead of inheriting it: the soft outline is in em, and an inherited
+   text-shadow keeps the lengths worked out at the line's larger size, which
+   would smear glyphs this small. */
 .ms-term {
   color: inherit;
   text-decoration-line: underline;
@@ -92,6 +106,7 @@
 }
 
 .ms-gloss {
+  text-shadow: var(--multisub-outline, none);
   margin-left: 0.18em;
   font-size: 0.72em;
   font-weight: 500;
@@ -105,21 +120,4 @@
    rules. The element stays in the DOM, so the DOM fallback can still read it. */
 html.multisub-native-hidden .player-timedtext {
   display: none !important;
-}
-
-/* Drag-to-position, toggled by content.js only while the popup's drag
-   checkbox is on (set-drag-mode). Scoped to this modifier class rather than
-   the base #multisub-text rule so pointer-events stays 'none' (inherited from
-   #multisub-overlay, click-through to the player) whenever drag mode is off.
-   It must not touch #multisub-text's base `display` rule, which content.js
-   overrides inline to show and hide the line. */
-#multisub-overlay.multisub-drag-enabled #multisub-text {
-  pointer-events: auto;
-  cursor: grab;
-  outline: 1px dashed rgba(255, 255, 255, 0.6);
-  outline-offset: 2px;
-}
-
-#multisub-overlay.multisub-drag-enabled #multisub-text:active {
-  cursor: grabbing;
 }

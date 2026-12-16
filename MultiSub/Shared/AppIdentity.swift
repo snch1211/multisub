@@ -60,6 +60,12 @@ enum AppIdentity {
         return groups.first { $0.hasSuffix(".shared") } ?? groups.first
     }()
 
+    #if !APP_STORE
+    /// Buy Me a Coffee support page (only surfaced in direct/non-App-Store
+    /// builds; strictly omitted under `#if APP_STORE` per Guideline 3.1.1).
+    static let supportCoffeeURL = URL(string: "https://buymeacoffee.com/ncchen")!
+    #endif
+
     private static func entitlement(_ key: String) -> Any? {
         guard let task = SecTaskCreateFromSelf(nil) else { return nil }
         return SecTaskCopyValueForEntitlement(task, key as CFString, nil)

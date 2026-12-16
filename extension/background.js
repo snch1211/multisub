@@ -79,9 +79,10 @@ const GLOSSARY_MIN_PAIRS = 8; // below this, a glossary pass isn't worth the ext
 // avoids a write-ordering race between the two.
 const TITLE_META_PREFIX = 'mstitle:';
 
-// Cloud providers answer fast and in parallel; the local model runs one
-// request at a time and slows down with long prompts.
+// Hosted and cloud providers answer fast and in parallel; the local model runs
+// one request at a time and slows down with long prompts.
 const ENGINE_PROFILES = {
+  hosted: { batch: 24, workers: 4 },
   cloud: { batch: 24, workers: 3 },
   local: { batch: 12, workers: 1 }
 };
@@ -94,11 +95,31 @@ const HEARTBEAT_MS = 15000;
 const RETRY_DELAYS_MS = [2000, 6000];
 // Retried with RETRY_DELAYS_MS before a chunk is given up on.
 const TRANSIENT_CODES = new Set(['rate-limited', 'network', 'provider-error']);
+// 'rate-limited' is the service's per-minute request limit (the built-in
+// AI allows 60 requests a minute per device), not the daily quota
+// ('quota-exceeded'). It passes by itself, so the whole job waits it out:
+// for the server's Retry-After when it sent one (plus a little jitter,
+// at most RATE_LIMIT_MAX_WAIT_MS), else for these delays, before the same
+// chunk is asked again. Waiting doesn't count as a failed chunk.
+const RATE_LIMIT_DELAYS_MS = [5000, 15000, 30000, 60000];
+const RATE_LIMIT_MAX_WAIT_MS = 90000;
+const RATE_LIMIT_JITTER_MS = 2000;
+// Episodes already in the server's shared cache come back in a fraction of
+// a second, so four workers could easily send well over 60 requests a
+// minute. On the built-in AI, requests from every job go through a token
+// bucket: up to HOSTED_BURST at once, then one per HOSTED_GAP_MS. The server
+// counts per clock minute, so at most HOSTED_BURST + 60000 / HOSTED_GAP_MS
+// (10 + 48 = 58) land in any one minute.
+const HOSTED_BURST = 10;
+const HOSTED_GAP_MS = 1250;
+// Shared by every hosted job: the server's limit is per device. `pause`
+// settles when the last rate-limit wait is over.
+const hostedPace = { tokens: HOSTED_BURST, refilling: false, waiters: [], pause: Promise.resolve() };
 // Codes no other chunk can get past (the engine itself isn't usable), so the
 // whole job stops. Anything else only costs the chunk that hit it: one batch
 // that keeps failing (say, a local server whose context window is a little
 // too small for it) must not keep every later line untranslated.
-const FATAL_CODES = new Set(['auth-failed', 'engine-not-ready', 'model-not-ready', 'native-unavailable']);
+const FATAL_CODES = new Set(['auth-failed', 'provider-quota', 'engine-not-ready', 'consent-required', 'bad-request', 'model-not-ready', 'native-unavailable', 'quota-exceeded']);
 // ...unless chunks keep failing one after another, which means the service
 // is down rather than one batch being odd.
 const MAX_CONSECUTIVE_CHUNK_FAILURES = 3;
@@ -158,9 +179,66 @@ async function sendNative(message) {
 function expectOk(res) {
   if (!res || res.ok !== true) {
     const raw = res && res.error || 'empty-response';
-    throw nativeError(normalizeCode(raw), (res && res.detail) || String(raw));
+    const e = nativeError(normalizeCode(raw), (res && res.detail) || String(raw));
+    const retryAfter = Number(res && res.retryAfter);
+    if (Number.isFinite(retryAfter) && retryAfter >= 0) e.retryAfter = retryAfter;
+    throw e;
   }
   return res;
+}
+
+// How long to wait after the attempt-th (0-based) rate-limited reply.
+function rateLimitDelay(e, attempt) {
+  const base = e && Number.isFinite(e.retryAfter)
+    ? e.retryAfter * 1000
+    : RATE_LIMIT_DELAYS_MS[Math.min(attempt, RATE_LIMIT_DELAYS_MS.length - 1)];
+  return Math.min(RATE_LIMIT_MAX_WAIT_MS, Math.max(1000, base) + Math.floor(Math.random() * RATE_LIMIT_JITTER_MS));
+}
+
+// Waits until this job may send its next request: until a rate-limit wait
+// is over (the job's own and, on the built-in AI, the shared one), then on
+// the built-in AI for a token from the bucket (HOSTED_BURST). Waits are
+// timers rather than clock arithmetic, so they follow setTimeout exactly.
+async function paceRequest(job) {
+  for (;;) {
+    const own = job.pause;
+    const shared = hostedPace.pause;
+    await own;
+    if (job.hosted) await shared;
+    if (job.stopped()) return;
+    // A newer wait started meanwhile: wait for that one too.
+    if (job.pause !== own || (job.hosted && hostedPace.pause !== shared)) continue;
+    if (job.hosted) await takeHostedToken();
+    return;
+  }
+}
+
+function takeHostedToken() {
+  return new Promise((resolve) => {
+    hostedPace.waiters.push(resolve);
+    drainHostedTokens();
+  });
+}
+
+function drainHostedTokens() {
+  while (hostedPace.tokens >= 1 && hostedPace.waiters.length) {
+    hostedPace.tokens--;
+    hostedPace.waiters.shift()();
+  }
+  if (hostedPace.tokens < HOSTED_BURST && !hostedPace.refilling) {
+    hostedPace.refilling = true;
+    setTimeout(() => {
+      hostedPace.refilling = false;
+      hostedPace.tokens++;
+      drainHostedTokens();
+    }, HOSTED_GAP_MS);
+  }
+}
+
+function pauseForRateLimit(job, ms) {
+  const wait = sleep(ms);
+  job.pause = Promise.all([job.pause, wait]);
+  if (job.hosted) hostedPace.pause = Promise.all([hostedPace.pause, wait]);
 }
 
 function rememberEngine(engine) {
@@ -175,7 +253,9 @@ async function currentEngine() {
 }
 
 function profileFor(engine) {
-  return engine && engine.active === 'cloud' ? ENGINE_PROFILES.cloud : ENGINE_PROFILES.local;
+  if (engine && engine.active === 'hosted') return ENGINE_PROFILES.hosted;
+  if (engine && engine.active === 'cloud') return ENGINE_PROFILES.cloud;
+  return ENGINE_PROFILES.local;
 }
 
 function sleep(ms) {
@@ -248,7 +328,9 @@ function postJob(job, msg) {
 // process, and stops every job before its next chunk (a chunk already in
 // flight still completes; its result is dropped).
 api.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local' || !changes.settings) return;
+  if (area !== 'local') return;
+  onCacheStorageChanged(changes);
+  if (!changes.settings) return;
   const wasEnabled = (changes.settings.oldValue || {}).enabled !== false;
   const isEnabled = (changes.settings.newValue || {}).enabled !== false;
   if (!(wasEnabled && !isEnabled)) return;
@@ -366,10 +448,12 @@ async function startJob(conn, msg) {
     failedChunks: 0,
     consecutiveFailures: 0,
     lastChunkError: null,
+    hosted: false, // set once the engine is known (runJob)
+    pause: Promise.resolve(), // settles when a rate-limit wait is over (paceRequest)
     cancelled: false,
     failure: null,
     ended: false,
-    save: { running: null, again: false }
+    save: { running: null, again: false, timer: null, lastAt: 0 }
   };
   job.cancel = () => { job.cancelled = true; };
   job.superseded = () => job.cancelled || generations.get(key) !== generation;
@@ -415,7 +499,9 @@ async function runJob(job) {
     return;
   }
 
-  const profile = profileFor(await currentEngine());
+  const engine = await currentEngine();
+  const profile = profileFor(engine);
+  job.hosted = !!(engine && engine.active === 'hosted');
   if (job.stopped()) return;
 
   let chunks;
@@ -436,8 +522,9 @@ async function runJob(job) {
     else startGlossary(job);
   }
 
+  const workerCount = Math.min(profile.workers, job.queue.length);
   const workers = [];
-  for (let i = 0; i < Math.min(profile.workers, job.queue.length); i++) workers.push(runWorker(job));
+  for (let i = 0; i < workerCount; i++) workers.push(runWorker(job));
   await Promise.all(workers);
   await flushSave(job);
   if (job.stopped()) return;
@@ -486,9 +573,27 @@ function cacheValue(job) {
   return { v: CACHE_SCHEMA_VERSION, level: job.level, annotations: job.items.slice(), savedAt: Date.now() };
 }
 
+// P-7: a long episode finishes a chunk every second or two, and each write
+// stores the whole episode, so writes are throttled to one per
+// SAVE_INTERVAL_MS (first one right away, the rest trailing). flushSave()
+// writes anything still queued when the job ends or stops.
+const SAVE_INTERVAL_MS = 1000;
+
+function scheduleSave(job) {
+  if (job.save.timer) return null; // a trailing write is already queued
+  const wait = Math.max(0, (job.save.lastAt || 0) + SAVE_INTERVAL_MS - Date.now());
+  if (wait === 0) return writeSave(job);
+  job.save.timer = setTimeout(() => {
+    job.save.timer = null;
+    writeSave(job);
+  }, wait);
+  return null;
+}
+
 // Workers finish chunks out of order, so writes are coalesced: one write at a
 // time, always of the latest in-memory state, never of an older snapshot.
-function scheduleSave(job) {
+function writeSave(job) {
+  job.save.lastAt = Date.now();
   if (job.save.running) {
     job.save.again = true;
     return job.save.running;
@@ -505,6 +610,11 @@ function scheduleSave(job) {
 }
 
 async function flushSave(job) {
+  if (job.save.timer) {
+    clearTimeout(job.save.timer);
+    job.save.timer = null;
+    writeSave(job);
+  }
   while (job.save.running) await job.save.running;
 }
 
@@ -533,13 +643,25 @@ async function runWorker(job) {
 }
 
 async function runChunkWithRetry(job, chunk) {
-  for (let attempt = 0; ; attempt++) {
+  let attempt = 0;
+  let rateLimited = 0;
+  for (;;) {
+    await paceRequest(job);
+    if (job.stopped()) return;
     try {
       return await runChunk(job, chunk);
     } catch (e) {
-      if (job.stopped() || !TRANSIENT_CODES.has(e.code) || attempt >= RETRY_DELAYS_MS.length) throw e;
+      if (job.stopped()) throw e;
+      if (e.code === 'rate-limited') {
+        if (rateLimited >= RATE_LIMIT_DELAYS_MS.length) throw e;
+        const wait = rateLimitDelay(e, rateLimited++);
+        dbg('chunk', chunk, 'rate-limited - every request waits', wait, 'ms');
+        pauseForRateLimit(job, wait);
+        continue;
+      }
+      if (!TRANSIENT_CODES.has(e.code) || attempt >= RETRY_DELAYS_MS.length) throw e;
       dbg('chunk', chunk, 'failed with', e.code, '- retrying');
-      await sleep(RETRY_DELAYS_MS[attempt]);
+      await sleep(RETRY_DELAYS_MS[attempt++]);
       if (job.stopped()) return;
     }
   }
@@ -556,7 +678,8 @@ async function runChunk(job, chunk) {
     // is ready: sending both would just burn tokens for no benefit.
     const reference = !glossary && job.referenceLines ? job.referenceLines.slice(start, end) : null;
     const res = expectOk(await sendNative({
-      action: 'translate', lines: lines, targetLang: job.targetLang,
+      action: 'translate', movieId: job.movieId, totalCues: job.lines.length,
+      lines: lines, targetLang: job.targetLang,
       reference: reference, glossary: glossary
     }));
     if (!Array.isArray(res.translations)) throw nativeError('provider-error', 'reply has no translations');
@@ -574,6 +697,8 @@ async function runChunk(job, chunk) {
   } else {
     const res = expectOk(await sendNative({
       action: 'annotate',
+      movieId: job.movieId,
+      totalCues: job.lines.length,
       lines: lines,
       // Two read-only lines before the chunk, so a chunk boundary never
       // strands a pronoun or a sentence split across cues.
@@ -663,7 +788,13 @@ async function resolveGlossary(movieId, targetLang, sourceLang, lines, reference
     if (stale()) return null;
     const segment = pairs.slice(i, i + GLOSSARY_SEGMENT_SIZE);
     try {
-      const res = await sendNative({ action: 'extract-glossary', pairs: segment, targetLang: targetLang });
+      const res = await sendNative({
+        action: 'extract-glossary',
+        movieId: movieId,
+        totalCues: lines.length,
+        pairs: segment,
+        targetLang: targetLang
+      });
       if (res && res.ok === true && res.glossary && typeof res.glossary === 'object') {
         for (const term of Object.keys(res.glossary)) {
           const translation = res.glossary[term];
@@ -745,11 +876,13 @@ async function runLine(conn, msg, kind, text, targetLang, level, cacheId) {
   try {
     let result;
     if (kind === 'translate') {
-      const res = expectOk(await sendNative({ action: 'translate', lines: [text], targetLang: targetLang }));
+      const res = expectOk(await sendNative({
+        action: 'translate', movieId: msg.movieId || '', lines: [text], targetLang: targetLang
+      }));
       result = Array.isArray(res.translations) && res.translations[0] != null ? String(res.translations[0]) : '';
     } else {
       const res = expectOk(await sendNative({
-        action: 'annotate', lines: [text], context: [], reference: [null],
+        action: 'annotate', movieId: msg.movieId || '', lines: [text], context: [], reference: [null],
         // `sourceLang` is an optional extra on the 'line' message: the DOM
         // fallback only knows the language Netflix's player reported, if any.
         sourceLang: String(msg.sourceLang || ''), targetLang: targetLang, level: level
@@ -802,15 +935,16 @@ function cacheGroupOfKey(key) {
 // so a version bump gets cleaned up gradually without a migration pass.
 async function pruneCache() {
   try {
-    const all = await api.storage.local.get(null);
-    const keys = Object.keys(all).filter((k) => k.startsWith(MS.CACHE_PREFIX));
-    const stale = keys.filter((k) => !all[k] || all[k].v !== CACHE_SCHEMA_VERSION);
+    // P-8: the in-memory summaries already know every key's schema and age.
+    const summaries = await cacheSummaries();
+    const keys = [...summaries.keys()].filter((k) => k.startsWith(MS.CACHE_PREFIX));
+    const stale = keys.filter((k) => summaries.get(k).v !== CACHE_SCHEMA_VERSION);
     if (stale.length) await api.storage.local.remove(stale);
 
     const staleSet = new Set(stale);
     const fresh = keys
       .filter((k) => !staleSet.has(k))
-      .map((k) => ({ key: k, savedAt: (all[k] && all[k].savedAt) || 0 }))
+      .map((k) => ({ key: k, savedAt: summaries.get(k).savedAt }))
       .sort((a, b) => a.savedAt - b.savedAt);
     let survivingKeys = fresh.map((e) => e.key);
     if (fresh.length > MAX_CACHED_EPISODES) {
@@ -819,16 +953,16 @@ async function pruneCache() {
       const evictSet = new Set(evict);
       survivingKeys = survivingKeys.filter((k) => !evictSet.has(k));
     }
-    await pruneOrphanedTitleMeta(all, survivingKeys);
+    await pruneOrphanedTitleMeta([...summaries.keys()], survivingKeys);
   } catch (e) { /* best effort */ }
 }
 
 // Removes title metadata whose cache group no longer exists. Title metadata
 // has no eviction of its own (it lives outside the 'ms:' pool, see
 // TITLE_META_PREFIX), so without this it would accumulate forever.
-async function pruneOrphanedTitleMeta(all, survivingCacheKeys) {
+async function pruneOrphanedTitleMeta(allKeys, survivingCacheKeys) {
   const alive = new Set(survivingCacheKeys.map(cacheGroupOfKey));
-  const orphaned = Object.keys(all)
+  const orphaned = allKeys
     .filter((k) => k.startsWith(TITLE_META_PREFIX) && !alive.has(k.slice(TITLE_META_PREFIX.length)));
   if (orphaned.length) await api.storage.local.remove(orphaned);
 }
@@ -838,10 +972,10 @@ async function pruneOrphanedTitleMeta(all, survivingCacheKeys) {
 // entry-count one (a handful of long episodes can hit the quota first).
 async function evictOldestEntries(count) {
   try {
-    const all = await api.storage.local.get(null);
-    const entries = Object.keys(all)
+    const summaries = await cacheSummaries();
+    const entries = [...summaries.keys()]
       .filter((k) => k.startsWith(MS.CACHE_PREFIX))
-      .map((k) => ({ key: k, savedAt: (all[k] && all[k].savedAt) || 0 }))
+      .map((k) => ({ key: k, savedAt: summaries.get(k).savedAt }))
       .sort((a, b) => a.savedAt - b.savedAt);
     if (!entries.length) return false;
     await api.storage.local.remove(entries.slice(0, Math.min(count, entries.length)).map((e) => e.key));
@@ -878,11 +1012,93 @@ function approxCacheBytes(key, value) {
   try { return new Blob([key + JSON.stringify(value)]).size; } catch (e) { return 0; }
 }
 
+// ---------------------------------------------------------------------------
+// P-1 / P-8: cache summaries. Instead of reading every cached episode with
+// storage.local.get(null) and re-serializing it on every ping (every few
+// seconds while the popup is open) or prune, each 'ms:' / title-meta key is
+// summarized once (size, age, line count, schema) and kept current from
+// storage.onChanged. The listing built from it is identical to
+// buildCacheIndex(all).
+// ---------------------------------------------------------------------------
+const cacheMemo = { summaries: null, loading: null, pending: null, index: null };
+
+function isCacheSummaryKey(key) {
+  return key.startsWith(MS.CACHE_PREFIX) || key.startsWith(TITLE_META_PREFIX);
+}
+
+function summarizeCacheEntry(key, value) {
+  if (key.startsWith(TITLE_META_PREFIX)) {
+    const meta = value || {};
+    return {
+      meta: true,
+      seriesTitle: meta.seriesTitle || null,
+      episodeTitle: meta.episodeTitle || null,
+      seasonNumber: typeof meta.seasonNumber === 'number' ? meta.seasonNumber : null
+    };
+  }
+  return {
+    meta: false,
+    v: value ? value.v : undefined,
+    savedAt: (value && value.savedAt) || 0,
+    bytes: approxCacheBytes(key, value),
+    translations: Array.isArray(value && value.translations) ? value.translations.length : null,
+    annotations: Array.isArray(value && value.annotations) ? value.annotations.length : null
+  };
+}
+
+function summarizeAll(all) {
+  const map = new Map();
+  for (const key of Object.keys(all)) {
+    if (isCacheSummaryKey(key)) map.set(key, summarizeCacheEntry(key, all[key]));
+  }
+  return map;
+}
+
+function applyCacheChanges(map, changes) {
+  for (const key of Object.keys(changes)) {
+    if (!isCacheSummaryKey(key)) continue;
+    const change = changes[key] || {};
+    if (change.newValue === undefined) map.delete(key);
+    else map.set(key, summarizeCacheEntry(key, change.newValue));
+  }
+}
+
+/** The per-key summaries, read from storage once per background lifetime. */
+function cacheSummaries() {
+  if (cacheMemo.summaries) return Promise.resolve(cacheMemo.summaries);
+  if (!cacheMemo.loading) {
+    cacheMemo.pending = [];
+    cacheMemo.loading = api.storage.local.get(null).then((all) => {
+      const map = summarizeAll(all);
+      // Changes that landed while the snapshot was read win: each carries the final value.
+      for (const changes of cacheMemo.pending || []) applyCacheChanges(map, changes);
+      cacheMemo.summaries = map;
+      return map;
+    }).finally(() => {
+      cacheMemo.loading = null;
+      cacheMemo.pending = null;
+    });
+  }
+  return cacheMemo.loading;
+}
+
+// Called from the single storage.onChanged listener above.
+function onCacheStorageChanged(changes) {
+  if (!Object.keys(changes).some(isCacheSummaryKey)) return;
+  cacheMemo.index = null;
+  if (cacheMemo.summaries) applyCacheChanges(cacheMemo.summaries, changes);
+  else if (cacheMemo.pending) cacheMemo.pending.push(changes);
+}
+
 // One row per movieId:targetLang:sourceLang, merging the translation entry
 // with its glossary and annotation entries and its title metadata (merged
 // here at index time rather than at write time, which is what avoids a
 // write-ordering race with the jobs' own cache writes).
 function buildCacheIndex(all) {
+  return buildCacheIndexFromSummaries(summarizeAll(all));
+}
+
+function buildCacheIndexFromSummaries(summaries) {
   const groups = {};
   function groupFor(rest) {
     if (!groups[rest]) {
@@ -895,27 +1111,24 @@ function buildCacheIndex(all) {
     }
     return groups[rest];
   }
-  for (const key of Object.keys(all)) {
-    if (key.startsWith(TITLE_META_PREFIX)) {
+  for (const [key, s] of summaries) {
+    if (s.meta) {
       const g = groupFor(key.slice(TITLE_META_PREFIX.length));
-      const meta = all[key] || {};
-      g.seriesTitle = meta.seriesTitle || null;
-      g.episodeTitle = meta.episodeTitle || null;
-      g.seasonNumber = typeof meta.seasonNumber === 'number' ? meta.seasonNumber : null;
+      g.seriesTitle = s.seriesTitle;
+      g.episodeTitle = s.episodeTitle;
+      g.seasonNumber = s.seasonNumber;
       continue;
     }
-    if (!key.startsWith(MS.CACHE_PREFIX)) continue;
-    const value = all[key];
     const g = groupFor(cacheGroupOfKey(key));
-    g.bytes += approxCacheBytes(key, value);
-    g.savedAt = Math.max(g.savedAt, (value && value.savedAt) || 0);
+    g.bytes += s.bytes;
+    g.savedAt = Math.max(g.savedAt, s.savedAt);
     if (key.startsWith(MS.GLOSSARY_PREFIX)) continue;
     if (key.startsWith(MS.ANNOTATE_PREFIX)) {
-      if (!g.hasTranslation && Array.isArray(value && value.annotations)) g.lineCount = value.annotations.length;
+      if (!g.hasTranslation && s.annotations != null) g.lineCount = s.annotations;
       continue;
     }
     g.hasTranslation = true;
-    g.lineCount = Array.isArray(value && value.translations) ? value.translations.length : 0;
+    g.lineCount = s.translations != null ? s.translations : 0;
   }
   // A title-only group (metadata arrived but the cache entry was since
   // evicted or never written) shouldn't surface as a phantom cache row.
@@ -930,7 +1143,11 @@ function buildCacheIndex(all) {
 
 async function syncCacheIndex() {
   try {
-    return buildCacheIndex(await api.storage.local.get(null));
+    if (cacheMemo.index) return cacheMemo.index.map((row) => Object.assign({}, row));
+    const index = buildCacheIndexFromSummaries(await cacheSummaries());
+    // A change during the build already cleared the memo; don't resurrect it.
+    if (cacheMemo.summaries) cacheMemo.index = index;
+    return index.map((row) => Object.assign({}, row));
   } catch (e) {
     return [];
   }
@@ -943,8 +1160,7 @@ async function applyCacheDeleteRequest(req) {
   if (!req) return;
   try {
     if (req.clearAll) {
-      const all = await api.storage.local.get(null);
-      const keys = Object.keys(all).filter((k) => k.startsWith(MS.CACHE_PREFIX) || k.startsWith(TITLE_META_PREFIX));
+      const keys = [...(await cacheSummaries()).keys()];
       if (keys.length) await api.storage.local.remove(keys);
       return;
     }
@@ -963,9 +1179,13 @@ async function applyCacheDeleteRequest(req) {
   } catch (e) { dbg('applyCacheDeleteRequest failed:', String(e && e.message || e)); }
 }
 
-async function pingNative() {
+// `fromNetflixTab`: the ping came from content.js, so MultiSub can read
+// netflix.com; the app's setup guide ticks that step off.
+async function pingNative(fromNetflixTab) {
   const cacheIndex = await syncCacheIndex();
-  const res = await sendNative({ action: 'ping', cacheIndex: cacheIndex });
+  const req = { action: 'ping', cacheIndex: cacheIndex };
+  if (fromNetflixTab) req.netflixTab = true;
+  const res = await sendNative(req);
   if (res && res.ok) rememberEngine(res.engine);
   if (res && res.cacheDeleteRequest) {
     applyCacheDeleteRequest(res.cacheDeleteRequest).catch(() => {});
@@ -1006,7 +1226,12 @@ async function organizeVocab(payload) {
 // only (see ARCHITECTURE §3), and the native side has no action for it.
 const NATIVE_FORWARD = {
   'set-prefs': ['prefs'],
-  'vocab-status': ['movieId']
+  'vocab-status': ['movieId'],
+  'hosted-refresh-quota': [],
+  'hosted-usage': [],
+  'engine-use-hosted': ['consentAccepted'],
+  // H-3: the popup's 「同意並啟用」, recorded natively in config.json.
+  'hosted-consent': ['accepted']
 };
 
 function reply(sendResponse, promise) {
@@ -1018,7 +1243,7 @@ function reply(sendResponse, promise) {
 
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.type !== 'string') return false;
-  if (msg.type === 'ping-native') return reply(sendResponse, pingNative());
+  if (msg.type === 'ping-native') return reply(sendResponse, pingNative(!!(sender && sender.tab)));
   if (msg.type === 'open-app') {
     // Wakes or launches the host app via its multisub:// URL scheme; the
     // native side defaults to the styles panel when no destination is given.

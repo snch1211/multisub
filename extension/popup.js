@@ -1,8 +1,10 @@
 // Toolbar popup. Loaded after shared.js.
 //
-// A mode switch, the language/level pickers, one status line for the
-// current Netflix tab, the AI engine's status (AI modes only; it is set up
-// in the app) and display settings tucked into a collapsed section. Nothing has to be chosen first:
+// One flat column: the mode switch, the language/level/track pickers, today's
+// free quota as a meter (built-in AI only), a status line that stays empty
+// while everything works (errors with the fix, or light progress), and the
+// size & position sliders tucked into a collapsed section. The AI engine is
+// set up in the app. Nothing has to be chosen first:
 // until the user picks something, the mode and language are shared.js's
 // defaults (Netflix mode, the system language).
 'use strict';
@@ -23,6 +25,68 @@ const NETFLIX_URL = /^https?:\/\/([^/]+\.)?netflix\.com\//i;
 
 let settings = MS.mergeSettings(null);
 
+// ---------------------------------------------------------------------------
+// Popup height
+// ---------------------------------------------------------------------------
+// Safari sizes the popover to the page as it opens. If the page then grows
+// or shrinks (the loading state is shorter than the rows that follow; a mode
+// switch or the display settings change the height again), Safari can leave
+// the web view shifted up inside the popover: the header cut off at the top,
+// a gap at the bottom. So the body gets a fixed height (--popup-h) before the
+// first paint: the natural height the popup had the last time it closed,
+// from localStorage. What's below the header scrolls inside #scroller. While
+// open the height only grows, once, when the content needs more room than
+// it opened with (never past POPUP_MAX_H); it never shrinks, and the next
+// opening starts at the new natural height.
+const POPUP_HEIGHT_KEY = 'multisub-popup-height';
+const POPUP_MIN_H = 260;
+const POPUP_MAX_H = 590; // Safari caps popovers at about 600 px
+const POPUP_DEFAULT_H = 430;
+
+function storedPopupHeight() {
+  try {
+    const v = Math.round(Number(localStorage.getItem(POPUP_HEIGHT_KEY)));
+    return v >= POPUP_MIN_H && v <= POPUP_MAX_H ? v : 0;
+  } catch (e) { return 0; }
+}
+
+function setPopupHeight(h) {
+  document.body.style.setProperty('--popup-h', Math.round(h) + 'px');
+}
+
+setPopupHeight(storedPopupHeight() || POPUP_DEFAULT_H);
+
+// The height everything would take with the display settings closed and
+// nothing scrolled: header + content up to the display settings + footer.
+function naturalPopupHeight() {
+  const scroller = $('scroller');
+  const content = scroller.firstElementChild;
+  const details = $('displaySettings');
+  const footer = document.querySelector('.footer');
+  const bodyTop = document.body.getBoundingClientRect().top;
+  const contentTop = content.getBoundingClientRect().top + scroller.scrollTop;
+  const lastBottom = (details.open ? details.querySelector('summary') : details).getBoundingClientRect().bottom + scroller.scrollTop;
+  const cs = getComputedStyle(content);
+  const footerGap = parseFloat(getComputedStyle(details).marginBottom) || 0;
+  return (contentTop - bodyTop) + (lastBottom - contentTop) + footerGap +
+    footer.getBoundingClientRect().height + (parseFloat(cs.paddingBottom) || 0);
+}
+
+function currentPopupHeight() {
+  return document.body.getBoundingClientRect().height;
+}
+
+// After a render: grow if the content no longer fits (once, up to the cap),
+// and remember the natural height for the next opening.
+function fitPopupHeight() {
+  if (document.body.classList.contains('loading')) return;
+  const natural = Math.ceil(naturalPopupHeight());
+  if (!(natural > 0)) return;
+  const target = Math.max(POPUP_MIN_H, Math.min(POPUP_MAX_H, natural));
+  try { localStorage.setItem(POPUP_HEIGHT_KEY, String(target)); } catch (e) { /* private mode */ }
+  if (target > currentPopupHeight() + 1) setPopupHeight(target);
+}
+
 const view = {
   tab: null,
   isNetflix: false,
@@ -31,6 +95,7 @@ const view = {
   statusFailed: false, // Netflix tab, but no content script answered
   nativeOk: null, // null until the first ping answers
   engine: null,
+  quota: null,
   engineOpenNote: null, // { text, err }: what 打開 App 設定 last reported
   bannerKey: '',
   statusKey: '',
@@ -112,7 +177,7 @@ function previewDisplay() {
 // growing, without a scrollbar (see popup.css). A fade along the bottom
 // edge then says there is more below; it goes once the bottom is reached.
 function updateMoreBelow() {
-  const page = document.scrollingElement || document.documentElement;
+  const page = $('scroller');
   const more = page.scrollHeight - page.clientHeight - page.scrollTop > 2;
   document.body.classList.toggle('more-below', more);
 }
@@ -123,9 +188,9 @@ function updateMoreBelow() {
 function revealDisplaySettings() {
   const details = $('displaySettings');
   if (!details.open) return;
-  const page = document.scrollingElement || document.documentElement;
+  const page = $('scroller');
   const maxTop = page.scrollHeight - page.clientHeight;
-  const top = Math.min(maxTop, details.offsetTop - 8);
+  const top = Math.min(maxTop, details.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop - 8);
   if (top <= page.scrollTop) return;
   const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   page.scrollTo({ top: top, behavior: reduce ? 'auto' : 'smooth' });
@@ -198,12 +263,11 @@ function render() {
   renderEngineCard();
   renderDisplaySettings();
   renderStatus();
+  renderBanner();
 }
 
 function renderMain() {
   setRadioGroup($('modeSwitch'), settings.mode);
-  const mode = MS.modeById(settings.mode);
-  $('modeDesc').textContent = mode ? mode.desc : '';
   $('targetLang').value = settings.targetLang;
   $('annotateLevel').value = settings.annotateLevel;
   $('levelField').hidden = settings.mode !== 'annotate';
@@ -213,24 +277,28 @@ function renderDisplaySettings() {
   // Don't fight a slider the user is dragging right now.
   if (document.activeElement !== $('fontScale')) $('fontScale').value = settings.fontScale;
   if (document.activeElement !== $('bottomOffset')) $('bottomOffset').value = settings.bottomOffset;
-  $('fontScaleValue').textContent = Math.round(settings.fontScale * 100) + '%';
-  $('bottomOffsetValue').textContent = settings.bottomOffset + '%';
-  // Annotate replaces the original line, so it always uses the merged layout.
-  const annotate = settings.mode === 'annotate';
-  const merged = $('mergedMode');
-  merged.checked = annotate || !!settings.mergedMode;
-  merged.disabled = annotate;
-  merged.parentElement.classList.toggle('disabled', annotate);
-  merged.parentElement.title = annotate ? '生字標註固定合併顯示' : '隱藏 Netflix 原本的字幕，兩行都由 MultiSub 顯示';
+  renderDisplayValues();
 }
 
-function setStatus(text, cls, action) {
-  const key = text + '|' + (cls || '') + '|' + (action ? action.label : '');
+// The values and the little preview follow the sliders as they move.
+function renderDisplayValues() {
+  $('fontScaleValue').textContent = Math.round(settings.fontScale * 100) + '%';
+  $('bottomOffsetValue').textContent = settings.bottomOffset + '%';
+  const lines = $('displayPreviewLines');
+  lines.style.fontSize = (11 * settings.fontScale).toFixed(1) + 'px';
+  lines.style.bottom = Math.max(2, settings.bottomOffset) + '%';
+}
+
+// Empty text hides the status line. `busy` adds a small spinner.
+function setStatus(text, cls, action, busy) {
+  text = text || '';
+  const key = text + '|' + (cls || '') + '|' + (action ? action.label : '') + '|' + !!busy;
   if (key === view.statusKey) return;
   view.statusKey = key;
   const node = $('statusText');
   node.textContent = text;
   node.className = 'status-text' + (cls ? ' ' + cls : '');
+  $('statusSpinner').hidden = !(busy && text);
   const button = $('statusAction');
   button.hidden = !action;
   if (action) {
@@ -241,29 +309,23 @@ function setStatus(text, cls, action) {
   }
 }
 
+// Nothing while things work. Only a problem with its fix, or light progress
+// (reading, translating N / M), shows. Problems that need the app or a
+// permission go in the banner instead.
 function renderStatus() {
-  if (!settings.enabled) { setStatus('MultiSub 已關閉'); return; }
-  // Without access Safari hides the tab's URL and no content script runs,
-  // so this may well be a Netflix tab: don't tell the viewer to open one.
-  if (!view.hasPermission) { setStatus('允許存取 Netflix 後就會開始'); return; }
-  if (!view.isNetflix) { setStatus('打開 Netflix 播放影片就會開始'); return; }
+  if (!settings.enabled || !view.hasPermission || !view.isNetflix) { setStatus(''); return; }
   const st = view.status;
-  if (!st) {
-    setStatus(view.statusFailed
-      ? '這個分頁還沒啟用 MultiSub' + (view.statusDetail ? '（' + view.statusDetail + '）' : '')
-      : '—');
-    return;
-  }
-  if (!st.onWatchPage) { setStatus('播放影片後就會顯示字幕'); return; }
-  // A mode was just picked and the tab hasn't answered for it yet: its
-  // last reply is about the mode before.
-  if (st.mode && st.mode !== settings.mode) { setStatus('切換中…'); return; }
+  if (!st || !st.onWatchPage) { setStatus(''); return; }
+  // A mode was just picked and the tab hasn't answered for it yet.
+  if (st.mode && st.mode !== settings.mode) { setStatus('切換中…', '', null, true); return; }
   const lang = MS.languageName(settings.targetLang);
-  const progress = st.totalCues ? ' ' + st.translatedCount + ' / ' + st.totalCues + ' 句' : '';
+  const progress = st.totalCues ? ' ' + st.translatedCount + ' / ' + st.totalCues : '';
   switch (st.status) {
     case 'waiting-tracks':
     case 'fetching':
-      setStatus('正在讀取字幕…');
+      // MultiSub got the site permission after this page loaded; the tab
+      // reloads itself once to catch the track list (content.js).
+      setStatus(st.reloading ? '剛取得權限，重新載入頁面中…' : '讀取字幕中…', '', null, true);
       return;
     case 'ready':
       if (st.secondState === 'none') {
@@ -273,44 +335,41 @@ function renderStatus() {
       } else if (st.secondState === 'failed') {
         setStatus('官方' + lang + '字幕讀取失敗', 'err', { label: '重新整理', run: reloadNetflixTab });
       } else {
-        setStatus('Netflix 字幕已載入', 'ok');
+        setStatus('');
       }
       return;
     case 'translating':
-      setStatus('翻譯中' + progress);
+      setStatus('翻譯中' + progress, '', null, true);
       return;
     case 'annotating':
-      setStatus('標註中' + progress);
+      setStatus('標註中' + progress, '', null, true);
       return;
-    case 'done': {
-      const annotate = (st.jobKind || st.mode) === 'annotate';
+    case 'done':
       if (st.partialMissing > 0 && st.totalCues) {
-        const verb = annotate ? '標註' : '翻譯';
-        setStatus('已' + verb + ' ' + (st.totalCues - st.partialMissing) + ' / ' + st.totalCues + ' 句，其餘稍後補上');
+        setStatus('還有 ' + st.partialMissing + ' 句稍後補上');
       } else {
-        setStatus(annotate ? '標註完成' : '翻譯完成', 'ok');
+        setStatus('');
       }
       return;
-    }
     case 'passthrough':
-      setStatus('原文已經是' + lang + '，不用' + (settings.mode === 'annotate' ? '標註' : '翻譯'));
+      setStatus('');
       return;
     case 'fallback':
       if (settings.mode === 'netflix') {
         setStatus('沒抓到字幕，請重新整理頁面', 'err', { label: '重新整理', run: reloadNetflixTab });
-      } else if (st.errorCode) {
+      } else if (st.errorCode && st.errorCode !== 'quota-exceeded') {
         setStatus(MS.errorText(st.errorCode), 'err');
       } else {
-        setStatus(settings.mode === 'annotate' ? '沒抓到完整字幕，改為逐句標註' : '沒抓到完整字幕，改為逐句翻譯');
+        setStatus('');
       }
       return;
     case 'error':
-      // The overlay's wording points at this popup; here, point at the card.
-      setStatus(st.errorCode === 'engine-not-ready'
-        ? '先在下面設定 AI 引擎' : MS.errorText(st.errorCode), 'err');
+      // Engine and quota problems have their own banner / alert.
+      if (['engine-not-ready', 'consent-required', 'quota-exceeded'].includes(st.errorCode)) setStatus('');
+      else setStatus(MS.errorText(st.errorCode), 'err');
       return;
     default:
-      setStatus('—');
+      setStatus('');
   }
 }
 
@@ -326,6 +385,12 @@ function renderBanner() {
     action = { label: '重新整理', run: reloadNetflixTab };
   } else if (view.nativeOk === false) {
     text = MS.errorText('native-unavailable') + (view.nativeDetail ? '（' + view.nativeDetail + '）' : '');
+  } else if (view.engineOpenNote && view.engineOpenNote.err) {
+    text = view.engineOpenNote.text;
+  } else if (engineProblem()) {
+    const p = engineProblem();
+    text = p.text;
+    action = p.action;
   }
   const key = text + '|' + (action ? action.label : '');
   if (key === view.bannerKey) return;
@@ -406,9 +471,12 @@ async function refreshTab() {
   view.isNetflix = !!status || !!(tab && tab.url && NETFLIX_URL.test(tab.url));
   view.statusFailed = view.isNetflix && !status;
   view.status = status || null;
-  $('openNetflix').hidden = view.isNetflix || !view.hasPermission;
-  if (status) $('dragMode').checked = !!status.dragMode;
+  const showNetflix = !view.isNetflix && view.hasPermission;
+  $('openNetflix').hidden = !showNetflix;
+  $('footerDot').hidden = !showNetflix;
+  $('vocabSection').hidden = !(view.isNetflix && status && status.onWatchPage);
   renderBanner();
+  renderEngineCard();
   renderStatus();
   renderTracks();
   updateOrganizeVocab();
@@ -424,12 +492,12 @@ function renderTracks() {
   if (key !== view.tracksKey) {
     view.tracksKey = key;
     select.textContent = '';
-    select.appendChild(option(AUTO_TRACK_VALUE, '自動（跟著 Netflix）'));
+    select.appendChild(option(AUTO_TRACK_VALUE, '跟隨 Netflix'));
     for (const t of tracks) {
       select.appendChild(option(t.id, t.label + (t.forced ? '（強制）' : '') + (/closed/i.test(t.trackType) ? '（CC）' : '')));
     }
   }
-  if (document.activeElement !== select) {
+  if (!(globalThis.MSSelect && MSSelect.isBusy(select)) && document.activeElement !== select) {
     select.value = st.sourceMode === 'manual' && st.activeTrackId ? st.activeTrackId : AUTO_TRACK_VALUE;
   }
 }
@@ -441,13 +509,6 @@ async function onTrackPicked() {
     if (value === AUTO_TRACK_VALUE) await api.tabs.sendMessage(view.tab.id, { type: 'set-track-auto' });
     else await api.tabs.sendMessage(view.tab.id, { type: 'set-track', trackId: value });
   } catch (e) { /* tab gone */ }
-}
-
-// The drag mode isn't a stored setting (it must not linger enabled across
-// reloads); it lives in the Netflix tab's content script.
-async function setDragMode(enabled) {
-  if (!view.tab) return;
-  try { await api.tabs.sendMessage(view.tab.id, { type: 'set-drag-mode', enabled: enabled }); } catch (e) { /* tab gone */ }
 }
 
 async function notifyEngineChanged() {
@@ -487,8 +548,11 @@ async function refreshNative() {
     if (rec.push) sendPrefs();
     const changed = engineSignature(res.engine) !== engineSignature(view.engine);
     const known = view.engine !== null;
+    const prevQuota = JSON.stringify(view.quota || null);
     view.engine = res.engine || null;
-    if (changed || wasOk !== true) {
+    if (res.quota && typeof res.quota === 'object') view.quota = res.quota;
+    const quotaChanged = JSON.stringify(view.quota || null) !== prevQuota;
+    if (changed || quotaChanged || wasOk !== true) {
       view.engineOpenNote = null;
       renderEngineCard();
     }
@@ -513,51 +577,98 @@ function engineReady() {
   return !!(view.engine && view.engine.active);
 }
 
-// Same wording as the app's engine status: "Anthropic Claude · claude-haiku-5-5".
-function engineSummary(engine) {
-  if (engine.active === 'local') {
-    const id = String(engine.localModelId || '');
-    const name = id.split('/').pop();
-    return '本機模型' + (name ? ' · ' + name : '');
+// What keeps an AI mode from working, with the fix; null when nothing does.
+// Shown in the banner; the popup says nothing about a working engine.
+function engineProblem() {
+  const mode = MS.modeById(settings.mode);
+  if (!mode || !mode.needsEngine || view.nativeOk !== true || engineReady()) return null;
+  if (needsHostedConsent(view.engine)) {
+    return { text: '內建 AI 還沒啟用', action: { label: '需要先同意使用條款', run: openConsentDialog } };
   }
-  const providerName = engine.providerName || engine.provider || '';
-  return [providerName, String(engine.model || '')].filter(Boolean).join(' · ');
+  if (view.engine && view.engine.configured === 'local' && !view.engine.localModelDownloaded) {
+    return { text: '本機模型還沒下載，到 MultiSub App 下載後就能用', action: { label: '打開 App', run: openEngineSetup } };
+  }
+  return { text: '還沒設定 AI 引擎：同意內建 AI，或在 App 填入自己的金鑰', action: { label: '打開 App', run: openEngineSetup } };
 }
 
-// Why there's no engine yet, in the terms of what to do in the app.
-function engineMissingText(engine) {
-  if (engine && engine.configured === 'local' && !engine.localModelDownloaded) {
-    return '本機模型還沒下載，到 MultiSub App 下載後就能用';
-  }
-  return 'AI 翻譯和生字標註需要 AI 引擎，在 MultiSub App 設定';
+function quotaUsedPercent(q) {
+  if (!q || typeof q.limit !== 'number' || q.limit <= 0) return null;
+  const remaining = typeof q.remaining === 'number' ? q.remaining : q.limit - (Number(q.used) || 0);
+  const used = Math.max(0, Math.min(q.limit, q.limit - remaining));
+  return Math.round((used / q.limit) * 100);
 }
 
+function resetTimeText(q) {
+  try {
+    const t = q && q.resetAt ? new Date(q.resetAt) : null;
+    if (t && !Number.isNaN(t.getTime())) return '，' + t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' 重置';
+  } catch (e) { /* ignore */ }
+  return '，明天重置';
+}
+
+// Today's free quota as a meter (built-in AI in use, AI mode): 已用 N%,
+// green until it's all used, red at 100%. The 「用完了」 alert waits for an
+// actual refusal: a title already unlocked today keeps working at 100%.
 function renderEngineCard() {
   const mode = MS.modeById(settings.mode);
-  const show = !!mode && mode.needsEngine;
-  $('engineCard').hidden = !show;
-  if (!show) return;
-  const notice = $('engineNotice');
-  const ready = view.nativeOk === true && engineReady();
-  const missing = view.nativeOk === true && !ready;
-  $('engineSummary').hidden = !ready;
-  $('engineSetup').hidden = !missing;
-  if (ready) {
-    // The summary may be cut off at 340 px; the tooltip shows all of it.
-    const node = $('engineSummaryText');
-    node.textContent = engineSummary(view.engine);
-    node.title = node.textContent;
+  const hosted = !!mode && mode.needsEngine && view.nativeOk === true && engineReady() && view.engine.active === 'hosted';
+  const pct = hosted ? quotaUsedPercent(view.quota) : null;
+  const meter = $('quotaMeter');
+  meter.hidden = pct == null;
+  if (pct != null) {
+    $('quotaMeterText').textContent = '已用 ' + pct + '%';
+    $('quotaMeterFill').style.width = pct + '%';
+    const bar = $('quotaMeterBar');
+    bar.setAttribute('aria-valuenow', String(pct));
+    bar.setAttribute('aria-valuetext', '已用 ' + pct + '%');
+    meter.classList.toggle('full', pct >= 100);
+    // Two thirds gone (4 of 6 credits): amber before it runs out.
+    meter.classList.toggle('low', pct >= 66 && pct < 100);
   }
-  if (missing) $('engineSetupText').textContent = engineMissingText(view.engine);
-  // Nothing to show yet, or nothing reachable: one line instead.
-  const note = view.nativeOk !== true
-    ? { text: view.nativeOk === false ? MS.errorText('native-unavailable') : '載入中…', cls: view.nativeOk === false ? 'err' : 'dim' }
-    : view.engineOpenNote ? { text: view.engineOpenNote.text, cls: view.engineOpenNote.err ? 'err' : 'dim' } : null;
-  notice.hidden = !note;
-  if (note) {
-    notice.textContent = note.text;
-    notice.className = 'engine-notice ' + note.cls;
+  const refused = hosted && !!(view.status && view.status.errorCode === 'quota-exceeded');
+  $('quotaExceededBanner').hidden = !refused;
+  if (refused) $('quotaExceededText').textContent = '今日免費額度已用完' + resetTimeText(view.quota) + '。';
+}
+
+// H-3: the built-in free AI is the engine (or the fallback when nothing else
+// is set up), but the user hasn't agreed to send subtitles to it yet.
+function needsHostedConsent(engine) {
+  if (!engine || engine.hostedConsent !== false) return false;
+  if (engine.configured === 'hosted') return true;
+  return engine.configured === 'auto' && !engine.active;
+}
+
+// The same data-use notice as the app's. 同意 turns the built-in AI on;
+// 不同意 just closes it (the app keeps offering your own key).
+function openConsentDialog() {
+  const d = $('consentDialog');
+  if (d.open) return;
+  if (typeof d.showModal === 'function') d.showModal(); else d.setAttribute('open', '');
+  $('consentAgreeBtn').focus();
+}
+
+function closeConsentDialog() {
+  const d = $('consentDialog');
+  if (typeof d.close === 'function') d.close(); else d.removeAttribute('open');
+}
+
+async function acceptHostedConsent() {
+  const btn = $('consentAgreeBtn');
+  btn.disabled = true;
+  const res = await send({ type: 'hosted-consent', accepted: true });
+  btn.disabled = false;
+  closeConsentDialog();
+  if (res && res.ok) {
+    if (res.engine) view.engine = res.engine;
+    if (res.quota && typeof res.quota === 'object') view.quota = res.quota;
+    view.engineOpenNote = null;
+    renderEngineCard();
+    if (engineReady()) notifyEngineChanged();
+  } else {
+    view.engineOpenNote = { text: MS.errorText((res && res.error) || 'native-unavailable'), err: true };
   }
+  view.bannerKey = '';
+  renderBanner();
 }
 
 // Opens the app on its engine settings. Safari usually closes the popup as
@@ -567,7 +678,8 @@ async function openEngineSetup() {
   view.engineOpenNote = res && res.ok
     ? { text: '已打開 MultiSub App，設定好後回來就能用', err: false }
     : { text: '打不開 MultiSub App，請確認已安裝', err: true };
-  renderEngineCard();
+  view.bannerKey = '';
+  renderBanner();
 }
 
 // ---------------------------------------------------------------------------
@@ -705,8 +817,10 @@ function organizeVocabErrorText(code, detail) {
     // From the app's status (see VocabExtractionManager).
     case 'engine-not-ready': return '還沒設定 AI 引擎。在 MultiSub App 設定好後' + again;
     case 'model-not-ready': return '本機模型還沒下載。在 App 下載或改用 API Key 後' + again;
+    case 'rate-limited': return 'AI 請求太頻繁，等一分鐘再整理一次';
     case 'auth-failed':
-    case 'rate-limited':
+    case 'provider-quota':
+    case 'quota-exceeded':
     case 'network':
     case 'provider-error':
       return '整理失敗：' + MS.errorText(code);
@@ -777,18 +891,21 @@ function bindEvents() {
   $('targetLang').addEventListener('change', (e) => setPrefs({ targetLang: e.target.value }));
   $('annotateLevel').addEventListener('change', (e) => setPrefs({ annotateLevel: e.target.value }));
 
-  $('engineChange').addEventListener('click', openEngineSetup);
-  $('engineOpenApp').addEventListener('click', openEngineSetup);
+  $('quotaByokBtn').addEventListener('click', openEngineSetup);
+  $('consentAgreeBtn').addEventListener('click', acceptHostedConsent);
+  $('consentDeclineBtn').addEventListener('click', closeConsentDialog);
+  $('openAppHeader').addEventListener('click', () => { send({ type: 'open-app', destination: 'general' }); });
+  $('openAppFooter').addEventListener('click', () => { send({ type: 'open-app', destination: 'general' }); });
 
   $('fontScale').addEventListener('input', (e) => {
     settings = Object.assign({}, settings, { fontScale: parseFloat(e.target.value) });
-    $('fontScaleValue').textContent = Math.round(settings.fontScale * 100) + '%';
+    renderDisplayValues();
     previewDisplay();
     saveSettingsSoon();
   });
   $('bottomOffset').addEventListener('input', (e) => {
     settings = Object.assign({}, settings, { bottomOffset: parseInt(e.target.value, 10) });
-    $('bottomOffsetValue').textContent = settings.bottomOffset + '%';
+    renderDisplayValues();
     previewDisplay();
     saveSettingsSoon();
   });
@@ -803,16 +920,21 @@ function bindEvents() {
     revealDisplaySettings();
     updateMoreBelow();
   });
-  window.addEventListener('scroll', updateMoreBelow, { passive: true });
+  $('scroller').addEventListener('scroll', updateMoreBelow, { passive: true });
   window.addEventListener('resize', updateMoreBelow);
-  // Anything that changes the page's height (a status line wrapping, a
-  // banner, the vocabulary status) can change whether there is more below.
-  if (typeof ResizeObserver === 'function') new ResizeObserver(updateMoreBelow).observe(document.body);
-  $('mergedMode').addEventListener('change', (e) => {
-    settings = Object.assign({}, settings, { mergedMode: e.target.checked });
+  // Anything that changes the content's height (a status line wrapping, a
+  // banner, the vocabulary status) can change whether there is more below,
+  // and whether the popup needs to grow.
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => { fitPopupHeight(); updateMoreBelow(); }).observe($('scroller').firstElementChild);
+  }
+  $('resetDisplay').addEventListener('click', () => {
+    settings = Object.assign({}, settings, { fontScale: MS.DEFAULT_SETTINGS.fontScale, bottomOffset: MS.DEFAULT_SETTINGS.bottomOffset });
+    clearTimeout(saveTimer);
     saveSettingsNow();
+    renderDisplaySettings();
+    previewDisplay();
   });
-  $('dragMode').addEventListener('change', (e) => setDragMode(e.target.checked));
   $('sourceTrack').addEventListener('change', onTrackPicked);
   $('openStyles').addEventListener('click', onOpenStyles);
   $('organizeVocab').addEventListener('click', onOrganizeVocab);
@@ -824,6 +946,7 @@ function bindEvents() {
 
 async function init() {
   buildStaticControls();
+  if (globalThis.MSSelect) MSSelect.enhanceAll(document);
   bindEvents();
   try {
     const res = await api.storage.local.get('settings');
@@ -836,6 +959,8 @@ async function init() {
   await Promise.race([Promise.all([refreshNative(), refreshTab()]), sleep(FIRST_PING_WAIT_MS)]);
   render();
   document.body.classList.remove('loading');
+  fitPopupHeight();
+  updateMoreBelow();
   setInterval(refreshTab, STATUS_POLL_MS);
   setInterval(refreshNative, NATIVE_POLL_MS);
 }

@@ -13,31 +13,39 @@ import Foundation
 @MainActor
 final class AppRouter {
     enum Tab: Hashable {
-        case welcome, general, styles, cache, vocab
+        case general, styles, vocab, about
     }
 
-    /// First launch (and every launch until the user finishes the last
-    /// onboarding step) opens on 開始使用; after that, on 一般設定.
-    var selection: Tab
-    /// Set by `multisub://engine` (the popup's 「使用本機模型」): the engine
-    /// settings open on this half. EngineSetupView reads and clears it.
+    /// Default landing tab: 一般設定 (with Built-in Free Hosted AI ready out of the box).
+    var selection: Tab = .general
+    /// Set by `multisub://engine` (or popup deep-links) to auto-expand the
+    /// advanced engine DisclosureGroup in 一般設定.
+    var requestedExpandAdvancedEngine = false
+    /// Set by `multisub://engine` to open the engine setup on a specific tab.
     var requestedEngineTab: EngineSetupTab?
+    /// Set by `multisub://cache` to auto-expand the cache & maintenance
+    /// DisclosureGroup in 一般設定.
+    var requestedExpandCacheMaintenance = false
+
     /// `multisub://vocab?movieId=...` hands the episode straight to the
     /// extraction queue, whichever tab or window is showing (or none).
     private let vocab: VocabExtractionManager
 
-    // Not removed in a `deinit` — this router lives for the app's entire
-    // lifetime (single `@State` in `MultiSubApp`), so there's nothing to
-    // tear down in practice, and a `deinit` can't touch a main-actor
-    // property synchronously anyway.
     init(vocab: VocabExtractionManager) {
         self.vocab = vocab
-        selection = MultiSubConfig.load().onboardingCompleted ? .general : .welcome
+        self.selection = .general
+        #if DEBUG
+        switch ProcessInfo.processInfo.environment["MULTISUB_INITIAL_TAB"]?.lowercased() {
+        case "about": self.selection = .about
+        case "styles": self.selection = .styles
+        case "vocab": self.selection = .vocab
+        default: break
+        }
+        #endif
         NotificationCenter.default.addObserver(
             forName: .multiSubOpenURL, object: nil, queue: .main
         ) { [weak self] note in
             guard let url = note.userInfo?["url"] as? URL else { return }
-            // Delivered on the main queue (`queue: .main` above).
             MainActor.assumeIsolated { self?.handle(url: url) }
         }
         if let pending = AppDelegate.pendingOpenURL {
@@ -48,15 +56,21 @@ final class AppRouter {
 
     private func handle(url: URL) {
         switch url.host {
-        case "welcome":
-            selection = .welcome
-        case "general":
+        case "welcome", "general":
             selection = .general
         case "engine":
             selection = .general
-            requestedEngineTab = .local
+            requestedExpandAdvancedEngine = true
+            let tabParam = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "tab" })?.value
+            requestedEngineTab = tabParam == "cloud" ? .cloud : .local
+        case "cache":
+            selection = .general
+            requestedExpandCacheMaintenance = true
         case "styles":
             selection = .styles
+        case "about":
+            selection = .about
         case "vocab":
             selection = .vocab
             if let movieId = URLComponents(url: url, resolvingAgainstBaseURL: false)?

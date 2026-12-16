@@ -1,0 +1,102 @@
+/* MultiSub custom dropdown (ui-select.js). Uses the page's color tokens. */
+select.ms-native { display: none !important; }
+
+.icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  vertical-align: -0.2em;
+  stroke-width: 1.9;
+}
+.icon-sm { width: 14px; height: 14px; }
+.icon-xs { width: 12px; height: 12px; margin-left: 3px; vertical-align: -0.1em; }
+
+.ms-select {
+  position: relative;
+  min-width: 0;
+}
+
+.ms-select-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px 6px 12px;
+  border: 1px solid var(--field-border);
+  border-radius: 9px;
+  background: var(--field);
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.ms-select-button:hover { border-color: color-mix(in srgb, var(--field-border) 50%, var(--text) 30%); }
+.ms-select-button:focus-visible,
+.ms-select.is-open .ms-select-button {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-soft, color-mix(in srgb, var(--accent) 18%, transparent));
+}
+.ms-select.is-disabled .ms-select-button { opacity: 0.5; cursor: not-allowed; }
+
+.ms-select-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.ms-select-chevron {
+  color: var(--text-dim);
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ms-select.is-open .ms-select-chevron { transform: rotate(180deg); }
+
+.ms-select-list {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  min-width: max(100%, 180px);
+  max-height: 288px;
+  margin: 0;
+  padding: 5px;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--popover, var(--card));
+  border: 1px solid var(--field-border);
+  border-radius: 11px;
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.28), 0 3px 8px -2px rgba(0, 0, 0, 0.12);
+  animation: ms-select-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  scrollbar-width: thin;
+}
+.ms-select.drop-up .ms-select-list { top: auto; bottom: calc(100% + 6px); }
+@keyframes ms-select-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+}
+.ms-select.drop-up .ms-select-list { animation-name: ms-select-in-up; }
+@keyframes ms-select-in-up {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ms-select-list { animation: none; }
+}
+
+.ms-select-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px 7px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  line-height: 1.35;
+}
+.ms-select-option > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ms-select-option.is-active { background: var(--hover, rgba(127, 127, 127, 0.12)); }
+.ms-select-option[aria-selected="true"] { font-weight: 600; }
+.ms-select-option[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.ms-select-check { visibility: hidden; color: var(--accent-text, var(--accent)); }
+.ms-select-option[aria-selected="true"] .ms-select-check { visibility: visible; }

@@ -14,7 +14,7 @@ function run(cfg) {
 const engineNone = { configured: 'auto', active: null, provider: 'anthropic', providerName: 'Anthropic Claude', model: 'claude-haiku-5-5', hasKey: false,
   localModelId: 'mlx-community/gemma-4-e4b-it-4bit', localModelDownloaded: false, localModelLoaded: false };
 const engineCloud = Object.assign({}, engineNone, { configured: 'cloud', active: 'cloud', hasKey: true });
-const translateSettings = { settings: { enabled: true, mode: 'translate', targetLang: 'zh-TW', annotateLevel: 'B1', fontScale: 1, bottomOffset: 10, mergedMode: true, prefsUpdatedAt: 5 } };
+const translateSettings = { settings: { enabled: true, mode: 'translate', targetLang: 'zh-TW', annotateLevel: 'B1', fontScale: 1, bottomOffset: 10, prefsUpdatedAt: 5 } };
 const base = (scenario, extra) => Object.assign({ scenario, engine: engineNone, store: translateSettings,
   tabUrl: 'https://www.netflix.com/watch/81', status: { onWatchPage: true, status: 'error', errorCode: 'engine-not-ready', tracks: [], totalCues: 10, translatedCount: 0 } }, extra || {});
 
@@ -24,38 +24,80 @@ function test(name, fn) {
   catch (e) { console.log('FAIL ' + name + '\n     ' + (e.stack || e.message).split('\n').slice(0, 4).join('\n     ')); process.exitCode = 1; }
 }
 
-test('AI engine set up: its name, and 到 App 變更 opens the app instead of a form', () => {
-  const r = run(base('engine-card', { engine: engineCloud }));
-  assert.equal(r.card.summaryShown, true);
-  assert.equal(r.card.summary, 'Anthropic Claude · claude-haiku-5-5');
-  assert.equal(r.card.change, '到 App 變更');
-  assert.equal(r.card.setupShown, false);
-  assert.deepEqual(r.card.formFields, []); // no key, provider or model fields in the popup
-  assert.deepEqual(r.sent, [{ type: 'open-app', destination: 'general' }]);
-  assert.equal(r.notice, '已打開 MultiSub App，設定好後回來就能用');
-  const local = run(base('engine-card', { engine: Object.assign({}, engineNone, { configured: 'local', active: 'local', localModelDownloaded: true }) }));
-  assert.equal(local.card.summary, '本機模型 · gemma-4-e4b-it-4bit');
+const engineHosted = Object.assign({}, engineNone, { configured: 'hosted', active: 'hosted', hostedConsent: true });
+const engineNeedsConsent = Object.assign({}, engineNone, { configured: 'hosted', active: null, hostedConsent: false });
+const watchingDone = { onWatchPage: true, status: 'done', tracks: [], totalCues: 10, translatedCount: 10 };
+
+test('engine working: nothing said about it (no name, no 已就緒), no status line, no form', () => {
+  const r = run(base('engine-banner', { engine: engineCloud, status: watchingDone }));
+  assert.equal(r.before.banner, '');
+  assert.equal(r.before.statusShown, false);
+  assert.equal(r.before.meter, false, 'no free-quota meter for your own key');
+  assert.ok(!/已就緒|運作中|Anthropic Claude/.test(r.before.body), r.before.body);
+  assert.deepEqual(r.before.formFields, []);
+  assert.deepEqual(r.sent, []);
 });
 
-test('no AI engine yet: says why and offers the app, which may fail to open', () => {
-  const r = run(base('engine-card'));
-  assert.equal(r.card.summaryShown, false);
-  assert.equal(r.card.setupShown, true);
-  assert.equal(r.card.setupText, 'AI 翻譯和生字標註需要 AI 引擎，在 MultiSub App 設定');
-  assert.equal(r.card.openLabel, '打開 MultiSub App 設定');
+test('no AI engine yet: the banner says how to fix it and opens the app, which may fail to open', () => {
+  const r = run(base('engine-banner'));
+  assert.equal(r.before.banner, '還沒設定 AI 引擎：同意內建 AI，或在 App 填入自己的金鑰');
+  assert.equal(r.before.action, '打開 App');
+  assert.equal(r.before.status, '', 'the status line leaves it to the banner');
   assert.deepEqual(r.sent, [{ type: 'open-app', destination: 'general' }]);
-  const notDownloaded = run(base('engine-card', { engine: Object.assign({}, engineNone, { configured: 'local' }) }));
-  assert.equal(notDownloaded.card.setupText, '本機模型還沒下載，到 MultiSub App 下載後就能用');
-  const fails = run(base('engine-card', { replies: { 'open-app': { ok: false, error: 'open-failed' } } }));
-  assert.equal(fails.notice, '打不開 MultiSub App，請確認已安裝');
-  assert.equal(fails.noticeCls, 'engine-notice err');
+  const notDownloaded = run(base('engine-banner', { engine: Object.assign({}, engineNone, { configured: 'local' }) }));
+  assert.equal(notDownloaded.before.banner, '本機模型還沒下載，到 MultiSub App 下載後就能用');
+  const fails = run(base('quota-meter', { replies: { 'open-app': { ok: false, error: 'open-failed' } } }));
+  assert.equal(fails.banner, '還沒設定 AI 引擎：同意內建 AI，或在 App 填入自己的金鑰');
+});
+
+test('built-in AI not agreed to: 需要先同意使用條款 opens the data-use notice; 同意 turns it on, 不同意 closes it', () => {
+  const agree = run(base('engine-banner', { engine: engineNeedsConsent, consentAction: 'agree',
+    replies: { 'hosted-consent': { ok: true, engine: engineHosted, quota: { limit: 6, used: 1, remaining: 5 } } } }));
+  assert.equal(agree.before.banner, '內建 AI 還沒啟用');
+  assert.equal(agree.before.action, '需要先同意使用條款');
+  assert.equal(agree.dialogOpen, true);
+  assert.equal(agree.focused, 'consentAgreeBtn');
+  assert.match(agree.dialogText, /使用內建 AI 前，先看資料怎麼處理/);
+  assert.match(agree.dialogText, /multisub-api\.ncchen99\.workers\.dev/);
+  assert.match(agree.dialogText, /30 天/);
+  assert.deepEqual(agree.sent, [{ type: 'hosted-consent', accepted: true }]);
+  assert.deepEqual(agree.after, { dialogOpen: false, banner: '', meter: true, meterText: '已用 17%' });
+  const decline = run(base('engine-banner', { engine: engineNeedsConsent, consentAction: 'decline' }));
+  assert.equal(decline.dialogOpen, true);
+  assert.deepEqual(decline.sent, [], 'nothing is sent on 不同意');
+  assert.equal(decline.after.dialogOpen, false);
+  assert.equal(decline.after.banner, '內建 AI 還沒啟用', 'still locked, the button stays');
+});
+
+test('free quota meter: 已用 N% as a progressbar, red at 100%; 「用完」 only after a real refusal', () => {
+  const some = run(base('quota-meter', { engine: engineHosted, quota: { limit: 6, used: 2, remaining: 4 }, status: watchingDone }));
+  assert.equal(some.shown, true);
+  assert.equal(some.text, '已用 33%');
+  assert.deepEqual([some.role, some.now, some.max, some.width, some.full], ['progressbar', '33', '100', '33%', false]);
+  assert.equal(some.alert, '');
+  assert.ok(!/已就緒|運作中/.test(some.body));
+  // All credits used, but this title is already unlocked and still going: no alarm.
+  const full = run(base('quota-meter', { engine: engineHosted, quota: { limit: 6, used: 6, remaining: 0 },
+    status: { onWatchPage: true, status: 'translating', tracks: [], totalCues: 10, translatedCount: 4 } }));
+  assert.deepEqual([full.text, full.now, full.full], ['已用 100%', '100', true]);
+  assert.equal(full.alert, '', 'no 額度用完 while the unlocked title is being processed');
+  assert.equal(full.status, '翻譯中 4 / 10');
+  // The next title is refused: now it says so, with what to do.
+  const refused = run(base('quota-meter', { engine: engineHosted, quota: { limit: 6, used: 6, remaining: 0 },
+    status: { onWatchPage: true, status: 'error', errorCode: 'quota-exceeded', tracks: [], totalCues: 10, translatedCount: 0 } }));
+  assert.match(refused.alert, /^今日免費額度已用完/);
+  assert.equal(refused.status, '');
+  // Netflix mode needs no AI: no meter.
+  const netflix = run(base('quota-meter', { engine: engineHosted, quota: { limit: 6, used: 2, remaining: 4 },
+    store: { settings: Object.assign({}, translateSettings.settings, { mode: 'netflix' }) } }));
+  assert.equal(netflix.shown, false);
 });
 
 test('Netflix tab without access (URL hidden): 允許存取 banner, no "open Netflix" status or button', () => {
   const r = run(base('perm', { permission: false, tabUrl: undefined, status: null }));
   assert.equal(r.banner, 'MultiSub 還沒有 Netflix 的存取權限');
   assert.equal(r.action, '允許存取');
-  assert.equal(r.status, '允許存取 Netflix 後就會開始');
+  assert.equal(r.status, '');
   assert.equal(r.openNetflixShown, false);
 });
 
@@ -149,18 +191,22 @@ test('slow first ping: neutral loading state, then the real view', () => {
   const r = run(base('slow-ping', { pingDelay: 2000 }));
   assert.equal(r.snaps[0].loading, true);
   assert.equal(r.snaps[1].mainShown, true);
-  assert.equal(r.snaps[1].engineCard, true);
+  assert.equal(r.snaps[1].banner, '還沒設定 AI 引擎：同意內建 AI，或在 App 填入自己的金鑰');
 });
 
 test('no settings yet: everyday view in Netflix mode with the system language, nothing stamped or pushed', () => {
   const r = run(base('defaults', { store: {}, languages: ['ja-JP', 'en-US'], status: { onWatchPage: true, status: 'ready', secondState: 'ready', tracks: [] } }));
   assert.deepEqual(r.checked, ['netflix']);
   assert.equal(r.targetLang, 'ja');
-  assert.equal(r.modeDesc, '疊上 Netflix 官方的第二語言字幕，免設定');
+  assert.equal(r.targetLabel, '日本語', 'the custom dropdown shows the choice');
+  assert.equal(r.nativeSelects, 0);
+  assert.equal(r.status, '', 'nothing to say while it works');
+  assert.equal(r.banner, false); // Netflix mode needs no engine
+  assert.ok(!/已就緒|運作中|Netflix 字幕已載入/.test(r.body));
   assert.equal(r.mainShown, true);
+  assert.equal(r.meter, false);
   assert.equal(r.displaySettings, true);
   assert.equal(r.vocabShown, true);
-  assert.equal(r.engineCard, false); // Netflix mode needs no engine
   assert.equal(r.chooser, false);
   assert.deepEqual(r.sentPrefs, []);
   assert.ok(!r.stored || !r.stored.prefsUpdatedAt);
@@ -176,9 +222,13 @@ test('no settings yet: everyday view in Netflix mode with the system language, n
   assert.equal(app.stored.prefsUpdatedAt, 3);
 });
 
-test('a display change with nothing chosen stores neither mode, language nor level', () => {
+test('a display change with nothing chosen stores neither mode, language nor level; 還原預設 resets it', () => {
   const r = run(base('display-change', { store: {}, languages: ['ja-JP'] }));
-  assert.equal(r.stored.mergedMode, false);
+  assert.equal(r.stored.bottomOffset, 25);
+  assert.deepEqual(r.preview, { bottom: '25%', shown: '25%' });
+  assert.equal(r.reset, 10);
+  assert.equal(r.merged || r.drag, false, 'merged and drag settings are gone');
+  assert.ok(!('mergedMode' in r.stored));
   assert.equal(r.stored.prefsUpdatedAt, 0);
   for (const k of ['mode', 'targetLang', 'annotateLevel']) assert.ok(!(k in r.stored), k);
   assert.deepEqual(r.sentPrefs, []);
@@ -192,7 +242,7 @@ test('picking a mode in the switch is an explicit choice: stamped and sent to th
   assert.ok(r.sentPrefs[0].prefs.updatedAt > 0);
   assert.equal(r.stored.mode, 'translate');
   assert.ok(r.stored.prefsUpdatedAt > 0);
-  assert.equal(r.engineCard, true); // an AI mode brings up the engine card
+  assert.equal(r.banner, '還沒設定 AI 引擎：同意內建 AI，或在 App 填入自己的金鑰'); // an AI mode needs an engine
 });
 
 test('a size slider shows each step on the video while it moves, and is stored when let go', () => {
@@ -202,6 +252,7 @@ test('a size slider shows each step on the video while it moves, and is stored w
   assert.deepEqual(r.storedDuring, [1, 1, 1]); // nothing written mid-drag
   assert.equal(r.storedAfter, 1.3);
   assert.equal(r.shown, '130%');
+  assert.equal(r.previewSize, '14.3px', 'the preview follows the slider');
 });
 
 console.log('\n' + passed + ' tests passed' + (process.exitCode ? ', some FAILED' : ''));

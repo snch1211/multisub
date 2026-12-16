@@ -266,6 +266,8 @@
   // Commands from the content script.
   // ---------------------------------------------------------------------------
   window.addEventListener('message', (ev) => {
+    // L-1: only this window's own posts (content.js), not frames or openers.
+    if (ev.source !== window) return;
     const msg = ev.data;
     if (!msg || msg.__multisub_cmd !== true) return;
     if (msg.type === 'fetch-track') fetchTrack(String(msg.movieId), msg.trackId, msg.purpose);

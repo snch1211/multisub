@@ -1,0 +1,140 @@
+{
+  "appPolicies" : {
+    "eula" : "",
+    "policies" : [
+      {
+        "locale" : "en_US",
+        "policyText" : "",
+        "policyURL" : ""
+      }
+    ]
+  },
+  "identifier" : "A84F2C10",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+    {
+      "displayPrice" : "60",
+      "familyShareable" : false,
+      "internalID" : "6835382401",
+      "localizations" : [
+        {
+          "description" : "一點心意，補貼免費 AI 伺服器成本。",
+          "displayName" : "小杯咖啡",
+          "locale" : "zh_Hant"
+        },
+        {
+          "description" : "A small coffee to help cover free AI server costs.",
+          "displayName" : "Small Coffee",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.ncchen.multisub.tip.small",
+      "referenceName" : "Small Tip",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "150",
+      "familyShareable" : false,
+      "internalID" : "6835382402",
+      "localizations" : [
+        {
+          "description" : "支持日常維護與字幕功能改進。",
+          "displayName" : "請喝杯拿鐵",
+          "locale" : "zh_Hant"
+        },
+        {
+          "description" : "Support ongoing maintenance and subtitle improvements.",
+          "displayName" : "Buy a Latte",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.ncchen.multisub.tip.medium",
+      "referenceName" : "Medium Tip",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "330",
+      "familyShareable" : false,
+      "internalID" : "6835382403",
+      "localizations" : [
+        {
+          "description" : "讓免費內建 AI 與開源開發走得更遠。",
+          "displayName" : "大力支持開發",
+          "locale" : "zh_Hant"
+        },
+        {
+          "description" : "Generous support to keep free built-in AI and open-source work going.",
+          "displayName" : "Generous Support",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.ncchen.multisub.tip.large",
+      "referenceName" : "Large Tip",
+      "type" : "Consumable"
+    }
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6835382492",
+    "_developerTeamID" : "",
+    "_failTransactionsEnabled" : false,
+    "_lastSynchronizedDate" : 0,
+    "_locale" : "zh_Hant",
+    "_storefront" : "TWN",
+    "_storeKitErrors" : [
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Load Products"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Purchase"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Verification"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Store Sync"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Subscription Status"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Transaction"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Manage Subscriptions Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Refund Request Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Offer Code Redeem Sheet"
+      }
+    ]
+  },
+  "subscriptionGroups" : [
+
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

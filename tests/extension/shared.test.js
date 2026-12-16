@@ -18,7 +18,7 @@ function test(name, fn) {
 test('MS is frozen and has the documented surface', () => {
   assert.ok(Object.isFrozen(MS));
   for (const k of ['DEFAULT_STYLES', 'DEFAULT_SETTINGS', 'LANGUAGES', 'MODES', 'LEVELS', 'normalizeBcp47',
-    'alignCues', 'chunkCues', 'translateKey', 'glossaryKey', 'annotateKey', 'mergeSettings', 'ERROR_TEXT', 'matchAnnotations',
+    'alignCues', 'SNAP_MAX_DELTA_SEC', 'snapSecondCues', 'chunkCues', 'translateKey', 'glossaryKey', 'annotateKey', 'mergeSettings', 'ERROR_TEXT', 'matchAnnotations',
     'DEFAULT_MODE', 'FALLBACK_TARGET_LANG', 'supportedLanguageFor', 'defaultTargetLang', 'storedSettings']) {
     assert.ok(k in MS, k);
   }
@@ -31,12 +31,18 @@ test('MS is frozen and has the documented surface', () => {
     assert.ok(MS.ERROR_TEXT[code], code);
   }
   assert.match(MS.errorText('weird-code'), /weird-code/);
+  // The per-minute limit says it retries by itself and never claims the
+  // quota is used up; running out of quota or credit says so instead.
+  assert.match(MS.errorText('rate-limited'), /自動重試/);
+  assert.doesNotMatch(MS.errorText('rate-limited'), /額度/);
+  assert.match(MS.errorText('quota-exceeded'), /額度已用完/);
+  assert.match(MS.errorText('provider-quota'), /額度用完/);
 });
 
 test('DEFAULT_SETTINGS', () => {
   assert.deepEqual(j(MS.DEFAULT_SETTINGS), {
     enabled: true, mode: 'netflix', targetLang: 'zh-TW', annotateLevel: 'B1', fontScale: 1, bottomOffset: 10,
-    styles: j(MS.DEFAULT_STYLES), mergedMode: true, prefsUpdatedAt: 0
+    styles: j(MS.DEFAULT_STYLES), prefsUpdatedAt: 0
   });
 });
 
@@ -81,6 +87,82 @@ test('alignCues: overlaps, many-to-one, gaps', () => {
     [{ start: 0, end: 2, text: 'XY' }])), ['XY', 'XY']);
   // touching but not overlapping intervals don't match
   assert.deepEqual(j(MS.alignCues([{ start: 0, end: 1, text: 'x' }], [{ start: 1, end: 2, text: 'Y' }])), [null]);
+});
+
+test('snapSecondCues: boundary snapping, splits, large diffs, non-overlap, immutability', () => {
+  // 1-to-1 cues with second starting earlier/later and ending earlier/later within 0.6s
+  const primary = [
+    { start: 1.0, end: 3.0, text: 'en 1' },
+    { start: 4.0, end: 6.0, text: 'en 2' }
+  ];
+  const second = [
+    { start: 0.75, end: 3.3, text: 'zh 1' },
+    { start: 4.25, end: 5.7, text: 'zh 2' }
+  ];
+  const pSnap = JSON.stringify(primary);
+  const sSnap = JSON.stringify(second);
+  const snapped = MS.snapSecondCues(primary, second);
+  assert.deepEqual(j(snapped), [
+    { start: 1.0, end: 3.0, text: 'zh 1' },
+    { start: 4.0, end: 6.0, text: 'zh 2' }
+  ]);
+  assert.equal(JSON.stringify(primary), pSnap, 'primary cues not mutated');
+  assert.equal(JSON.stringify(second), sSnap, 'second cues not mutated');
+
+  // Differences > 0.6s (e.g. 0.9s) stay unsnapped
+  const longDiff = MS.snapSecondCues(
+    [{ start: 0, end: 3.0, text: 'en' }],
+    [{ start: 0, end: 3.9, text: 'zh' }]
+  );
+  assert.deepEqual(j(longDiff), [{ start: 0, end: 3.9, text: 'zh' }]);
+
+  // 1-to-2 split: outer boundaries snap, internal split preserved
+  const oneToTwo = MS.snapSecondCues(
+    [{ start: 10.0, end: 15.0, text: 'long en' }],
+    [
+      { start: 9.8, end: 12.4, text: 'zh part 1' },
+      { start: 12.5, end: 15.3, text: 'zh part 2' }
+    ]
+  );
+  assert.deepEqual(j(oneToTwo), [
+    { start: 10.0, end: 12.4, text: 'zh part 1' },
+    { start: 12.5, end: 15.0, text: 'zh part 2' }
+  ]);
+
+  // 2-to-1 split: outer boundaries snap
+  const twoToOne = MS.snapSecondCues(
+    [
+      { start: 20.0, end: 22.0, text: 'en 1' },
+      { start: 22.1, end: 24.5, text: 'en 2' }
+    ],
+    [{ start: 19.7, end: 24.8, text: 'zh combined' }]
+  );
+  assert.deepEqual(j(twoToOne), [{ start: 20.0, end: 24.5, text: 'zh combined' }]);
+
+  // Independent cue in a gap (zero overlap) is untouched
+  const gapCue = MS.snapSecondCues(
+    [{ start: 1.0, end: 2.0, text: 'en' }],
+    [{ start: 5.0, end: 6.5, text: 'sign' }]
+  );
+  assert.deepEqual(j(gapCue), [{ start: 5.0, end: 6.5, text: 'sign' }]);
+
+  // Consecutive non-overlapping second cues never become overlapping after snapping
+  const nonOverlap = MS.snapSecondCues(
+    [
+      { start: 1.0, end: 2.5, text: 'en 1' },
+      { start: 2.2, end: 4.0, text: 'en 2' }
+    ],
+    [
+      { start: 1.0, end: 2.1, text: 'zh 1' },
+      { start: 2.15, end: 4.0, text: 'zh 2' }
+    ]
+  );
+  assert.ok(nonOverlap[0].end <= nonOverlap[1].start, 'no new overlap introduced');
+  assert.ok(nonOverlap[0].start <= nonOverlap[1].start, 'monotonic start preserved');
+
+  // Empty inputs
+  assert.deepEqual(j(MS.snapSecondCues(primary, [])), []);
+  assert.deepEqual(j(MS.snapSecondCues([], second)), second);
 });
 
 test('chunkCues: max size, min size, gaps', () => {
@@ -154,7 +236,7 @@ test('mergeSettings: new install', () => {
   const s = MS.mergeSettings(undefined);
   assert.equal(s.mode, 'netflix');
   assert.equal(s.targetLang, 'zh-TW'); // no navigator here: the fallback
-  assert.equal(s.mergedMode, true);
+  assert.ok(!('mergedMode' in s));
   assert.equal(s.annotateLevel, 'B1');
   assert.equal(s.prefsUpdatedAt, 0);
   assert.notEqual(s.styles, MS.DEFAULT_STYLES); // a copy, safe to mutate
@@ -162,36 +244,34 @@ test('mergeSettings: new install', () => {
   assert.equal(MS.DEFAULT_STYLES.textColor, '#ffffff');
 });
 
-test('mergeSettings: legacy object without mode gets the default mode and keeps its own mergedMode', () => {
+test('mergeSettings: legacy object without mode gets the default mode; its mergedMode is dropped', () => {
   const legacy = { enabled: true, targetLang: 'ja', fontScale: 1.2, bottomOffset: 14,
     styles: { textColor: '#ffff00' }, mergedMode: false };
   const s = MS.mergeSettings(legacy);
   assert.equal(s.mode, 'netflix');
   assert.equal(s.prefsUpdatedAt, 0);
-  assert.equal(s.mergedMode, false);
+  assert.ok(!('mergedMode' in s));
   assert.equal(s.targetLang, 'ja');
   assert.equal(s.fontScale, 1.2);
   assert.equal(s.bottomOffset, 14);
   assert.equal(s.styles.textColor, '#ffff00');
   assert.equal(s.styles.lineHeight, 1.35); // filled from defaults
   assert.equal(s.annotateLevel, 'B1');
-  assert.equal(MS.mergeSettings({ enabled: false, targetLang: 'en', mergedMode: true }).mergedMode, true);
-  // pre-merged-mode installs had no key at all: that meant "off"
-  assert.equal(MS.mergeSettings({ enabled: true, targetLang: 'en' }).mergedMode, false);
+  assert.ok(!('mergedMode' in MS.mergeSettings({ enabled: false, targetLang: 'en', mergedMode: true })));
   assert.equal(MS.mergeSettings({ enabled: false }).enabled, false);
 });
 
 test('mergeSettings: current object, validation', () => {
   const s = MS.mergeSettings({ mode: 'annotate', annotateLevel: 'C1', targetLang: 'ko', prefsUpdatedAt: 5 });
   assert.equal(s.mode, 'annotate');
-  assert.equal(s.mergedMode, true); // missing in a current-format object -> default on
+  assert.ok(!('mergedMode' in s));
   assert.equal(s.annotateLevel, 'C1');
   assert.equal(MS.mergeSettings({ mode: 'bogus' }).mode, 'netflix');
   // a null mode saved by an older build (before the default existed)
   assert.equal(MS.mergeSettings({ mode: null, targetLang: 'ko' }).mode, 'netflix');
   assert.equal(MS.mergeSettings({ mode: null, targetLang: 'ko' }).targetLang, 'ko');
   assert.equal(MS.mergeSettings({ mode: 'netflix', annotateLevel: 'Z9' }).annotateLevel, 'B1');
-  assert.equal(MS.mergeSettings({ mode: 'netflix', mergedMode: false }).mergedMode, false);
+  assert.ok(!('mergedMode' in MS.mergeSettings({ mode: 'netflix', mergedMode: false })));
 });
 
 test('reconcilePrefs', () => {
@@ -313,12 +393,12 @@ test('storedSettings: unchosen preferences stay out of storage, so the default k
   const ja = loadShared({ languages: ['ja'] });
   const fresh = ja.mergeSettings(null);
   assert.equal(fresh.targetLang, 'ja');
-  // A drag of the subtitles (or any display change) saves the whole object.
+  // Any display change saves the whole object.
   const saved = j(ja.storedSettings(Object.assign({}, fresh, { bottomOffset: 22 })));
   for (const k of ['mode', 'targetLang', 'annotateLevel']) assert.ok(!(k in saved), k);
   assert.equal(saved.bottomOffset, 22);
   assert.equal(saved.prefsUpdatedAt, 0);
-  assert.equal(saved.mergedMode, true);
+  assert.ok(!('mergedMode' in saved));
   assert.equal(fresh.targetLang, 'ja'); // the argument is left alone
   // The system language changes to Traditional Chinese: so does the default.
   const tw = loadShared({ languages: ['zh-TW'] });
@@ -326,14 +406,13 @@ test('storedSettings: unchosen preferences stay out of storage, so the default k
   assert.equal(reread.targetLang, 'zh-TW');
   assert.equal(reread.mode, 'netflix');
   assert.equal(reread.bottomOffset, 22);
-  assert.equal(reread.mergedMode, true); // a current object, not mistaken for a v1.0 one
   assert.equal(reread.prefsUpdatedAt, 0);
   // Stamped preferences are choices: stored as they are, whatever the system says later.
   const chosen = j(ja.storedSettings(Object.assign({}, fresh, { mode: 'translate', prefsUpdatedAt: 7 })));
   assert.deepEqual(j(MS.prefsOf(chosen)), { mode: 'translate', targetLang: 'ja', annotateLevel: 'B1', updatedAt: 7 });
   assert.equal(tw.mergeSettings(chosen).targetLang, 'ja');
   // A v1.0 object (no modes, no sync yet): its targetLang was the user's pick,
-  // and stays through any number of saves, still unstamped, with its own mergedMode.
+  // and stays through any number of saves, still unstamped.
   const v1 = { enabled: true, targetLang: 'ko', fontScale: 1.2, bottomOffset: 10, styles: {}, mergedMode: false };
   let s = tw.mergeSettings(v1);
   for (let i = 0; i < 2; i++) {
@@ -342,7 +421,7 @@ test('storedSettings: unchosen preferences stay out of storage, so the default k
     assert.ok(!('mode' in stored));
     s = tw.mergeSettings(stored);
     assert.equal(s.targetLang, 'ko');
-    assert.equal(s.mergedMode, false);
+    assert.ok(!('mergedMode' in s));
     assert.equal(s.prefsUpdatedAt, 0);
   }
 });
@@ -473,6 +552,37 @@ test('findTerm parity with Swift termOccurs', () => {
   // case-insensitive both ways; empty term never matches
   assert.ok(occurs('RELUCTANT hero', 'reluctant'));
   assert.ok(!occurs('anything', '   '));
+});
+
+test('errorText covers quota-exceeded', () => {
+  assert.match(MS.errorText('quota-exceeded'), /今日免費 AI 額度已用完/);
+});
+
+test('outlineShadow: soft is blurred layers in em in the outline colour, no hard offsets', () => {
+  const soft = MS.outlineShadow(true, '#102030', 'soft');
+  const layers = soft.split(/,\s*(?=0 )/);
+  assert.ok(layers.length >= 3, soft);
+  for (const layer of layers) {
+    assert.match(layer, /^0 [\d.]+(em)? [\d.]+em rgba\(16, 32, 48, [\d.]+\)$/, layer);
+  }
+  assert.doesNotMatch(soft, /px/);
+  // Anything that isn't 'hard' is the soft default, including a missing value.
+  assert.equal(MS.outlineShadow(true, '#102030'), soft);
+  assert.equal(MS.outlineShadow(true, '#102030', 'glow'), soft);
+});
+
+test('outlineShadow: hard is the crisp 1px outline, none when switched off', () => {
+  assert.equal(MS.outlineShadow(true, '#000000', 'hard'), '-1px -1px 0 #000000, 1px -1px 0 #000000, -1px 1px 0 #000000, 1px 1px 0 #000000');
+  assert.equal(MS.outlineShadow(false, '#000000', 'soft'), 'none');
+  assert.equal(MS.outlineShadow(false, '#000000', 'hard'), 'none');
+});
+
+test('DEFAULT_STYLES: no box behind the text and a soft outline, matching SubtitleStyle in Config.swift', () => {
+  assert.equal(MS.DEFAULT_STYLES.backgroundOpacity, 0);
+  assert.equal(MS.DEFAULT_STYLES.outlineStyle, 'soft');
+  const swift = fs.readFileSync(require('path').resolve(EXT, '../MultiSub/Shared/Config.swift'), 'utf8');
+  assert.match(swift, /static let defaultBackgroundOpacity = 0\.0\b/);
+  assert.match(swift, /static let defaultOutlineStyle = "soft"/);
 });
 
 console.log('\n' + passed + ' tests passed' + (process.exitCode ? ', some FAILED' : ''));

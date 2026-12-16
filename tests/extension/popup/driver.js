@@ -64,16 +64,37 @@
       return { hint: $('organizeVocabHint').textContent, cls: $('organizeVocabHint').className, shown: visible('vocabStatus'),
         disabled: $('organizeVocab').disabled, calls: vocabCalls().length };
     },
-    async 'engine-card'() {
+    async 'engine-banner'() {
       await waitFor(() => !document.body.classList.contains('loading'), 6000);
       await sleep(100);
-      const card = { summaryShown: visible('engineSummary'), summary: $('engineSummaryText').textContent,
-        change: $('engineChange').textContent, setupShown: visible('engineSetup'), setupText: $('engineSetupText').textContent,
-        openLabel: $('engineOpenApp').textContent, formFields: ['engineForm', 'apiKey', 'provider', 'model'].filter((id) => $(id)) };
-      $(card.summaryShown ? 'engineChange' : 'engineOpenApp').click();
+      const before = { banner: visible('banner') ? $('bannerText').textContent : '', action: visible('bannerAction') ? $('bannerAction').textContent : '',
+        status: $('statusText').textContent, statusShown: getComputedStyle(document.querySelector('.status-line')).display !== 'none',
+        meter: visible('quotaMeter'), body: document.body.innerText,
+        formFields: ['engineForm', 'apiKey', 'provider', 'model', 'engineSummary', 'headerBadge'].filter((id) => $(id)) };
+      if (visible('bannerAction')) $('bannerAction').click();
+      await sleep(150);
+      const dialogOpen = $('consentDialog').open;
+      const dialogText = dialogOpen ? $('consentDialog').innerText : '';
+      const focused = document.activeElement && document.activeElement.id;
+      let after = null;
+      if (dialogOpen && cfg.consentAction) {
+        $(cfg.consentAction === 'agree' ? 'consentAgreeBtn' : 'consentDeclineBtn').click();
+        await sleep(200);
+        after = { dialogOpen: $('consentDialog').open, banner: visible('banner') ? $('bannerText').textContent : '',
+          meter: visible('quotaMeter'), meterText: $('quotaMeterText').textContent };
+      }
+      return { before, dialogOpen, dialogText, focused, after,
+        sent: window.__log.filter((m) => m.type === 'open-app' || m.type === 'hosted-consent') };
+    },
+    async 'quota-meter'() {
+      await waitFor(() => !document.body.classList.contains('loading'), 6000);
       await sleep(100);
-      return { card, sent: window.__log.filter((m) => m.type === 'open-app'), notice: visible('engineNotice') && $('engineNotice').textContent,
-        noticeCls: $('engineNotice').className };
+      const bar = $('quotaMeterBar');
+      return { shown: visible('quotaMeter'), text: $('quotaMeterText').textContent, role: bar.getAttribute('role'),
+        now: bar.getAttribute('aria-valuenow'), max: bar.getAttribute('aria-valuemax'), full: $('quotaMeter').classList.contains('full'),
+        width: $('quotaMeterFill').style.width, alert: visible('quotaExceededBanner') ? $('quotaExceededText').textContent : '',
+        banner: visible('banner') ? $('bannerText').textContent : '', status: $('statusText').textContent,
+        body: document.body.innerText };
     },
     async 'perm'() {
       await waitFor(() => !document.body.classList.contains('loading'));
@@ -87,24 +108,34 @@
       snaps.push({ at: 1000, loading: document.body.classList.contains('loading'), chooserShown: visible('chooser') });
       await waitFor(() => !document.body.classList.contains('loading'), 6000);
       await sleep(10);
-      snaps.push({ at: 'after', chooserShown: visible('chooser'), mainShown: visible('main'), engineNotice: $('engineNotice').textContent, engineCard: visible('engineCard') });
+      snaps.push({ at: 'after', chooserShown: visible('chooser'), mainShown: visible('main'), banner: visible('banner') ? $('bannerText').textContent : '' });
       return { snaps };
     },
     async 'defaults'() {
       await waitFor(() => !document.body.classList.contains('loading'), 6000);
       await sleep(100);
       const checked = Array.from($('modeSwitch').querySelectorAll('[aria-checked="true"]')).map((b) => b.dataset.mode);
-      return { checked, targetLang: $('targetLang').value, modeDesc: $('modeDesc').textContent,
-        mainShown: visible('main'), engineCard: visible('engineCard'), displaySettings: visible('displaySettings'),
+      return { checked, targetLang: $('targetLang').value, targetLabel: $('targetLang-combo') ? $('targetLang-combo').textContent.trim() : null,
+        nativeSelects: document.querySelectorAll('select:not(.ms-native)').length,
+        status: $('statusText').textContent, banner: visible('banner'), body: document.body.innerText,
+        mainShown: visible('main'), meter: visible('quotaMeter'), displaySettings: visible('displaySettings'),
         vocabShown: visible('vocabSection'), chooser: !!document.getElementById('chooser'),
         sentPrefs: window.__log.filter((m) => m.type === 'set-prefs'), stored: window.__store.settings || null };
     },
     async 'display-change'() {
       await waitFor(() => !document.body.classList.contains('loading'), 6000);
-      $('mergedMode').checked = false;
-      fire($('mergedMode'), 'change');
+      $('displaySettings').open = true;
+      const slider = $('bottomOffset');
+      slider.value = '25';
+      fire(slider, 'input');
+      fire(slider, 'change');
       await sleep(100);
-      return { stored: window.__store.settings || null, sentPrefs: window.__log.filter((m) => m.type === 'set-prefs') };
+      const preview = { bottom: $('displayPreviewLines').style.bottom, shown: $('bottomOffsetValue').textContent };
+      const stored = JSON.parse(JSON.stringify(window.__store.settings || null));
+      $('resetDisplay').click();
+      await sleep(50);
+      return { stored, preview, reset: window.__store.settings.bottomOffset, sentPrefs: window.__log.filter((m) => m.type === 'set-prefs'),
+        merged: !!$('mergedMode'), drag: !!$('dragMode') };
     },
     async 'slider-drag'() {
       await waitFor(() => !document.body.classList.contains('loading'), 6000);
@@ -121,14 +152,15 @@
       }
       fire(slider, 'change'); // let go
       await sleep(30);
-      return { previews, storedDuring, storedAfter: window.__store.settings.fontScale, shown: $('fontScaleValue').textContent };
+      return { previews, storedDuring, storedAfter: window.__store.settings.fontScale, shown: $('fontScaleValue').textContent,
+        previewSize: $('displayPreviewLines').style.fontSize };
     },
     async 'pick-mode'() {
       await waitFor(() => !document.body.classList.contains('loading'), 6000);
       $('modeSwitch').querySelector('[data-mode="translate"]').click();
       await sleep(100);
       return { sentPrefs: window.__log.filter((m) => m.type === 'set-prefs'), stored: window.__store.settings,
-        engineCard: visible('engineCard') };
+        banner: visible('banner') ? $('bannerText').textContent : '' };
     }
   };
   (async () => {

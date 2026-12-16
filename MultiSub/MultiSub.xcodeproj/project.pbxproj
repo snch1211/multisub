@@ -22,6 +22,9 @@
 		22F5F68A2FF6D34F00A10F74 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 22F5F6822FF6D34F00A10F74 /* manifest.json */; };
 		22F5F68B2FF6D34F00A10F74 /* inject.js in Resources */ = {isa = PBXBuildFile; fileRef = 22F5F6832FF6D34F00A10F74 /* inject.js */; };
 		22F5F68C2FF6D34F00A10F74 /* popup.css in Resources */ = {isa = PBXBuildFile; fileRef = 22F5F6842FF6D34F00A10F74 /* popup.css */; };
+		7A51C0DE0000000000000013 /* lucide-sprite.svg in Resources */ = {isa = PBXBuildFile; fileRef = 7A51C0DE0000000000000003 /* lucide-sprite.svg */; };
+		7A51C0DE0000000000000012 /* ui-select.css in Resources */ = {isa = PBXBuildFile; fileRef = 7A51C0DE0000000000000002 /* ui-select.css */; };
+		7A51C0DE0000000000000011 /* ui-select.js in Resources */ = {isa = PBXBuildFile; fileRef = 7A51C0DE0000000000000001 /* ui-select.js */; };
 		22F5F68D2FF6D34F00A10F74 /* content.js in Resources */ = {isa = PBXBuildFile; fileRef = 22F5F6852FF6D34F00A10F74 /* content.js */; };
 		4D580000000000000000AA06 /* MLXLLM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D580000000000000000AA02 /* MLXLLM */; };
 		4D580000000000000000AA07 /* MLXLMCommon in Frameworks */ = {isa = PBXBuildFile; productRef = 4D580000000000000000AA03 /* MLXLMCommon */; };
@@ -47,6 +50,8 @@
 		4D58000000000000000C0102 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0101 /* OnboardingView.swift */; };
 		4D58000000000000000C0202 /* EngineSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0201 /* EngineSetupView.swift */; };
 		4D58000000000000000C0302 /* SafariSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0301 /* SafariSupport.swift */; };
+		4D58000000000000000C0402 /* AboutSupportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0401 /* AboutSupportView.swift */; };
+		4D58000000000000000C0502 /* TipJarStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0501 /* TipJarStore.swift */; };
 		4D580000000000000000AC1A /* SubtitleStylesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AC0A /* SubtitleStylesView.swift */; };
 		4D580000000000000000AC1B /* CacheManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AC0B /* CacheManagementView.swift */; };
 		4D580000000000000000AC1C /* VocabularyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AC0C /* VocabularyView.swift */; };
@@ -57,6 +62,7 @@
 		4D580000000000000000AD08 /* VocabExtractionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AD07 /* VocabExtractionManager.swift */; };
 		4D580000000000000000AD0A /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AD09 /* UpdateChecker.swift */; };
 		4D580000000000000000AD0C /* UpdateDownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AD0B /* UpdateDownloadManager.swift */; };
+		4D580000000000000000AD0E /* PronunciationPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AD0D /* PronunciationPlayer.swift */; };
 		4D580000000000000000AF02 /* HubBridges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AF01 /* HubBridges.swift */; };
 		4D580000000000000000AF03 /* HubBridges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AF01 /* HubBridges.swift */; };
 		4D58000000000000000B0102 /* AppIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0101 /* AppIdentity.swift */; };
@@ -75,6 +81,8 @@
 		4D58000000000000000B0703 /* Prompts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0701 /* Prompts.swift */; };
 		4D58000000000000000B0802 /* CloudLLM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0801 /* CloudLLM.swift */; };
 		4D58000000000000000B0803 /* CloudLLM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0801 /* CloudLLM.swift */; };
+		4D58000000000000000B0B02 /* HostedLLM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0B01 /* HostedLLM.swift */; };
+		4D58000000000000000B0B03 /* HostedLLM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0B01 /* HostedLLM.swift */; };
 		4D58000000000000000B0902 /* SecretStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0901 /* SecretStore.swift */; };
 		4D58000000000000000B0903 /* SecretStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0901 /* SecretStore.swift */; };
 		4D58000000000000000B0A02 /* Translator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0A01 /* Translator.swift */; };
@@ -135,6 +143,9 @@
 		22F5F6822FF6D34F00A10F74 /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = manifest.json; path = ../../extension/manifest.json; sourceTree = "<group>"; };
 		22F5F6832FF6D34F00A10F74 /* inject.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = inject.js; path = ../../extension/inject.js; sourceTree = "<group>"; };
 		22F5F6842FF6D34F00A10F74 /* popup.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; name = popup.css; path = ../../extension/popup.css; sourceTree = "<group>"; };
+		7A51C0DE0000000000000003 /* lucide-sprite.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = lucide-sprite.svg; path = ../../extension/lucide-sprite.svg; sourceTree = "<group>"; };
+		7A51C0DE0000000000000002 /* ui-select.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; name = ui-select.css; path = ../../extension/ui-select.css; sourceTree = "<group>"; };
+		7A51C0DE0000000000000001 /* ui-select.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = ui-select.js; path = ../../extension/ui-select.js; sourceTree = "<group>"; };
 		22F5F6852FF6D34F00A10F74 /* content.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = content.js; path = ../../extension/content.js; sourceTree = "<group>"; };
 		4D580000000000000000AA0E /* ModelDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelDownloader.swift; sourceTree = "<group>"; };
 		4D580000000000000000AA20 /* StreamingDownloadDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamingDownloadDelegate.swift; sourceTree = "<group>"; };
@@ -152,6 +163,9 @@
 		4D58000000000000000C0101 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		4D58000000000000000C0201 /* EngineSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineSetupView.swift; sourceTree = "<group>"; };
 		4D58000000000000000C0301 /* SafariSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariSupport.swift; sourceTree = "<group>"; };
+		4D58000000000000000C0401 /* AboutSupportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutSupportView.swift; sourceTree = "<group>"; };
+		4D58000000000000000C0501 /* TipJarStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TipJarStore.swift; sourceTree = "<group>"; };
+		4D58000000000000000C0601 /* MultiSub.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = MultiSub.storekit; sourceTree = "<group>"; };
 		4D580000000000000000AC0A /* SubtitleStylesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleStylesView.swift; sourceTree = "<group>"; };
 		4D580000000000000000AC0B /* CacheManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CacheManagementView.swift; sourceTree = "<group>"; };
 		4D580000000000000000AC0C /* VocabularyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyView.swift; sourceTree = "<group>"; };
@@ -162,6 +176,7 @@
 		4D580000000000000000AD07 /* VocabExtractionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabExtractionManager.swift; sourceTree = "<group>"; };
 		4D580000000000000000AD09 /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
 		4D580000000000000000AD0B /* UpdateDownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateDownloadManager.swift; sourceTree = "<group>"; };
+		4D580000000000000000AD0D /* PronunciationPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PronunciationPlayer.swift; sourceTree = "<group>"; };
 		4D580000000000000000AF01 /* HubBridges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubBridges.swift; sourceTree = "<group>"; };
 		4D58000000000000000B0101 /* AppIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIdentity.swift; sourceTree = "<group>"; };
 		4D58000000000000000B0201 /* Paths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Paths.swift; sourceTree = "<group>"; };
@@ -171,6 +186,7 @@
 		4D58000000000000000B0601 /* Lexicon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lexicon.swift; sourceTree = "<group>"; };
 		4D58000000000000000B0701 /* Prompts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Prompts.swift; sourceTree = "<group>"; };
 		4D58000000000000000B0801 /* CloudLLM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudLLM.swift; sourceTree = "<group>"; };
+		4D58000000000000000B0B01 /* HostedLLM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostedLLM.swift; sourceTree = "<group>"; };
 		4D58000000000000000B0901 /* SecretStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretStore.swift; sourceTree = "<group>"; };
 		4D58000000000000000B0A01 /* Translator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Translator.swift; sourceTree = "<group>"; };
 		4D58000000000000000B1101 /* shared.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = shared.js; path = ../../extension/shared.js; sourceTree = "<group>"; };
@@ -238,6 +254,7 @@
 				4D580000000000000000AC00 /* UI */,
 				22F5F6652FF6D34E00A10F74 /* Assets.xcassets */,
 				22F5F6672FF6D34E00A10F74 /* Info.plist */,
+				4D58000000000000000C0601 /* MultiSub.storekit */,
 				22F5F6562FF6D34D00A10F74 /* Resources */,
 			);
 			path = MultiSub;
@@ -270,6 +287,8 @@
 				4D58000000000000000C0101 /* OnboardingView.swift */,
 				4D58000000000000000C0201 /* EngineSetupView.swift */,
 				4D58000000000000000C0301 /* SafariSupport.swift */,
+				4D58000000000000000C0401 /* AboutSupportView.swift */,
+				4D58000000000000000C0501 /* TipJarStore.swift */,
 				4D580000000000000000AC09 /* GeneralSettingsView.swift */,
 				4D580000000000000000AC0A /* SubtitleStylesView.swift */,
 				4D580000000000000000AC0B /* CacheManagementView.swift */,
@@ -281,6 +300,7 @@
 				4D580000000000000000AD07 /* VocabExtractionManager.swift */,
 				4D580000000000000000AD09 /* UpdateChecker.swift */,
 				4D580000000000000000AD0B /* UpdateDownloadManager.swift */,
+				4D580000000000000000AD0D /* PronunciationPlayer.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -306,6 +326,7 @@
 				4D58000000000000000B0601 /* Lexicon.swift */,
 				4D58000000000000000B0701 /* Prompts.swift */,
 				4D58000000000000000B0801 /* CloudLLM.swift */,
+				4D58000000000000000B0B01 /* HostedLLM.swift */,
 				4D58000000000000000B0901 /* SecretStore.swift */,
 				4D58000000000000000B0A01 /* Translator.swift */,
 				4D580000000000000000AF01 /* HubBridges.swift */,
@@ -323,6 +344,9 @@
 				22F5F6822FF6D34F00A10F74 /* manifest.json */,
 				22F5F6832FF6D34F00A10F74 /* inject.js */,
 				22F5F6842FF6D34F00A10F74 /* popup.css */,
+				7A51C0DE0000000000000003 /* lucide-sprite.svg */,
+				7A51C0DE0000000000000002 /* ui-select.css */,
+				7A51C0DE0000000000000001 /* ui-select.js */,
 				22F5F6852FF6D34F00A10F74 /* content.js */,
 				4D58000000000000000E0001 /* icon-48.png */,
 				4D58000000000000000E0003 /* icon-96.png */,
@@ -404,6 +428,9 @@
 							com.apple.ApplicationGroups.macOS = {
 								enabled = 1;
 							};
+							com.apple.InAppPurchase = {
+								enabled = 1;
+							};
 						};
 					};
 					22F5F66B2FF6D34E00A10F74 = {
@@ -470,6 +497,9 @@
 				4D58000000000000000E000E /* background.html in Resources */,
 				22F5F6892FF6D34F00A10F74 /* overlay.css in Resources */,
 				22F5F68C2FF6D34F00A10F74 /* popup.css in Resources */,
+				7A51C0DE0000000000000013 /* lucide-sprite.svg in Resources */,
+				7A51C0DE0000000000000012 /* ui-select.css in Resources */,
+				7A51C0DE0000000000000011 /* ui-select.js in Resources */,
 				22F5F6872FF6D34F00A10F74 /* background.js in Resources */,
 				22F5F68A2FF6D34F00A10F74 /* manifest.json in Resources */,
 				22F5F6882FF6D34F00A10F74 /* popup.html in Resources */,
@@ -497,6 +527,7 @@
 				4D58000000000000000B0602 /* Lexicon.swift in Sources */,
 				4D58000000000000000B0702 /* Prompts.swift in Sources */,
 				4D58000000000000000B0802 /* CloudLLM.swift in Sources */,
+				4D58000000000000000B0B02 /* HostedLLM.swift in Sources */,
 				4D58000000000000000B0902 /* SecretStore.swift in Sources */,
 				4D58000000000000000B0A02 /* Translator.swift in Sources */,
 				4D580000000000000000AF02 /* HubBridges.swift in Sources */,
@@ -513,6 +544,8 @@
 				4D58000000000000000C0102 /* OnboardingView.swift in Sources */,
 				4D58000000000000000C0202 /* EngineSetupView.swift in Sources */,
 				4D58000000000000000C0302 /* SafariSupport.swift in Sources */,
+				4D58000000000000000C0402 /* AboutSupportView.swift in Sources */,
+				4D58000000000000000C0502 /* TipJarStore.swift in Sources */,
 				4D580000000000000000AC19 /* GeneralSettingsView.swift in Sources */,
 				4D580000000000000000AC1A /* SubtitleStylesView.swift in Sources */,
 				4D580000000000000000AC1B /* CacheManagementView.swift in Sources */,
@@ -524,6 +557,7 @@
 				4D580000000000000000AD08 /* VocabExtractionManager.swift in Sources */,
 				4D580000000000000000AD0A /* UpdateChecker.swift in Sources */,
 				4D580000000000000000AD0C /* UpdateDownloadManager.swift in Sources */,
+				4D580000000000000000AD0E /* PronunciationPlayer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -540,6 +574,7 @@
 				4D58000000000000000B0603 /* Lexicon.swift in Sources */,
 				4D58000000000000000B0703 /* Prompts.swift in Sources */,
 				4D58000000000000000B0803 /* CloudLLM.swift in Sources */,
+				4D58000000000000000B0B03 /* HostedLLM.swift in Sources */,
 				4D58000000000000000B0903 /* SecretStore.swift in Sources */,
 				4D58000000000000000B0A03 /* Translator.swift in Sources */,
 				4D580000000000000000AF03 /* HubBridges.swift in Sources */,
@@ -708,7 +743,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.4.0;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -744,7 +779,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.4.0;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -782,7 +817,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.4.0;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -823,7 +858,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.4.0;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,

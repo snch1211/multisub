@@ -4,9 +4,11 @@
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
   <title>MultiSub</title>
+  <link rel="stylesheet" href="ui-select.css">
   <link rel="stylesheet" href="popup.css">
 </head>
 <body class="loading">
+  <!-- Icons: Lucide (ISC License), bundled locally in lucide-sprite.svg. -->
   <header class="header">
     <div class="brand">
       <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
@@ -15,82 +17,74 @@
       </svg>
       <h1>MultiSub</h1>
     </div>
-    <label class="switch">
-      <input type="checkbox" id="enabled" role="switch" aria-label="啟用 MultiSub">
-      <span class="slider" aria-hidden="true"></span>
-    </label>
+    <div class="header-actions">
+      <button type="button" id="openAppHeader" class="icon-btn" title="打開 MultiSub 設定" aria-label="打開 MultiSub 設定">
+        <svg class="icon" aria-hidden="true"><use href="lucide-sprite.svg#settings"/></svg>
+      </button>
+      <label class="switch">
+        <input type="checkbox" id="enabled" role="switch" aria-label="啟用 MultiSub">
+        <span class="slider" aria-hidden="true"></span>
+      </label>
+    </div>
   </header>
   <p id="loadingNote" class="loading-note" role="status">載入中…</p>
 
-  <div id="banner" class="banner" role="status" hidden>
-    <p id="bannerText" class="banner-text"></p>
-    <button type="button" id="bannerAction" class="banner-button" hidden></button>
+  <!-- Everything below the header scrolls in here, so the popup keeps the
+       height it opened with (see fitPopupHeight in popup.js). -->
+  <div id="scroller" class="scroller" data-ms-scroll>
+  <div class="scroller-content">
+  <div id="banner" class="alert" role="alert" hidden>
+    <svg class="icon" aria-hidden="true"><use href="lucide-sprite.svg#circle-alert"/></svg>
+    <p id="bannerText" class="alert-text"></p>
+    <button type="button" id="bannerAction" class="alert-button" hidden></button>
   </div>
 
-  <section id="main" class="card">
+  <main id="main">
     <div id="modeSwitch" class="segmented" role="radiogroup" aria-label="字幕模式"></div>
-    <p id="modeDesc" class="mode-desc"></p>
-    <div class="field-row">
-      <label for="targetLang">第二語言</label>
-      <select id="targetLang"></select>
-    </div>
-    <div class="field-row" id="levelField" hidden>
-      <label for="annotateLevel">程度</label>
-      <select id="annotateLevel"></select>
-    </div>
-    <div class="status-line" role="status" aria-live="polite">
-      <span id="statusText" class="status-text">—</span>
-      <button type="button" id="statusAction" class="link-button" hidden></button>
-    </div>
-  </section>
 
-  <!-- AI engine (translate / annotate only): what it is, or a way to the
-       app to set one up. The setup itself lives in the app. -->
-  <section id="engineCard" class="card" hidden aria-labelledby="engineTitle">
-    <h2 id="engineTitle" class="card-title">AI 引擎</h2>
-    <div id="engineSummary" class="engine-summary" hidden>
-      <span id="engineSummaryText" class="engine-summary-text"></span>
-      <button type="button" id="engineChange" class="link-button" title="在 MultiSub App 變更 AI 引擎">到 App 變更</button>
-    </div>
-    <div id="engineSetup" class="engine-setup" hidden>
-      <p id="engineSetupText" class="engine-setup-text"></p>
-      <button type="button" id="engineOpenApp" class="primary-button">打開 MultiSub App 設定</button>
-    </div>
-    <p id="engineNotice" class="engine-notice" role="status" aria-live="polite" hidden></p>
-  </section>
-
-  <details id="displaySettings" class="card details">
-    <summary>顯示設定</summary>
-    <!-- One row per setting: open, this section still has to fit in Safari's
-         popover (about 600 px tall) together with everything above it. -->
-    <div class="details-body">
-      <div class="slider-row">
-        <label for="fontScale">字幕大小</label>
-        <input type="range" id="fontScale" min="0.5" max="2" step="0.05">
-        <span id="fontScaleValue" class="value" aria-hidden="true"></span>
+    <div class="rows">
+      <div class="row">
+        <label for="targetLang">字幕語言</label>
+        <select id="targetLang"></select>
       </div>
-      <div class="slider-row" title="字幕離影片底部的距離">
-        <label for="bottomOffset">垂直位置</label>
-        <input type="range" id="bottomOffset" min="0" max="40" step="1">
-        <span id="bottomOffsetValue" class="value" aria-hidden="true"></span>
+      <div class="row" id="levelField" hidden>
+        <label for="annotateLevel">難字程度</label>
+        <select id="annotateLevel"></select>
       </div>
-      <div class="check-group">
-        <label class="check-row"><input type="checkbox" id="mergedMode"> 雙語合併顯示</label>
-        <label class="check-row"><input type="checkbox" id="dragMode"> 拖曳字幕調整位置</label>
-      </div>
-      <div class="field-row" id="trackField" hidden>
+      <div class="row" id="trackField" hidden>
         <label for="sourceTrack">原文字幕</label>
         <select id="sourceTrack"></select>
       </div>
-      <div class="details-links">
-        <button type="button" id="openStyles" class="link-button small">更多字幕樣式…</button>
-      </div>
-      <p id="openStylesHint" class="hint"></p>
     </div>
-  </details>
 
-  <section id="vocabSection" class="vocab">
-    <button type="button" id="organizeVocab" class="secondary-button" title="把這集的英文生字整理進 App 的生詞本" disabled>整理本集單字</button>
+    <div id="quotaMeter" class="quota" hidden>
+      <div class="quota-head">
+        <span>今日免費額度</span>
+        <span id="quotaMeterText" class="quota-pct">已用 0%</span>
+      </div>
+      <div id="quotaMeterBar" class="quota-bar" role="progressbar" aria-label="今日免費額度已用" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="quotaMeterFill" class="quota-fill"></div>
+      </div>
+    </div>
+
+    <div id="quotaExceededBanner" class="alert" role="alert" hidden>
+      <svg class="icon" aria-hidden="true"><use href="lucide-sprite.svg#circle-alert"/></svg>
+      <p id="quotaExceededText" class="alert-text">今日免費額度已用完，明天重置。</p>
+      <button type="button" id="quotaByokBtn" class="alert-button">改用自己的金鑰</button>
+    </div>
+
+    <div class="status-line" role="status" aria-live="polite">
+      <span id="statusSpinner" class="spinner" aria-hidden="true" hidden></span>
+      <span id="statusText" class="status-text"></span>
+      <button type="button" id="statusAction" class="link-button" hidden></button>
+    </div>
+  </main>
+
+  <section id="vocabSection" class="section" hidden>
+    <button type="button" id="organizeVocab" class="action-button" title="把這集的英文生字整理進 App 的生詞本" disabled>
+      <svg class="icon" aria-hidden="true"><use href="lucide-sprite.svg#book-open"/></svg>
+      整理本集單字
+    </button>
     <p id="organizeVocabHint" class="hint"></p>
     <!-- Where the app's organizing stands for this episode (vocab-status). -->
     <div id="vocabStatus" class="vocab-status" role="status" aria-live="polite" hidden>
@@ -98,16 +92,68 @@
       <div class="vocab-status-body">
         <p id="vocabStatusText" class="vocab-status-text"></p>
         <p id="vocabStatusSub" class="vocab-status-sub"></p>
-        <button type="button" id="openVocab" class="link-button small" hidden>打開生詞本</button>
+        <button type="button" id="openVocab" class="link-button" hidden>打開生詞本</button>
       </div>
     </div>
   </section>
 
+  <details id="displaySettings" class="section disclosure">
+    <summary>
+      <span>字幕大小與位置</span>
+      <svg class="icon icon-sm disclosure-chevron" aria-hidden="true"><use href="lucide-sprite.svg#chevron-down"/></svg>
+    </summary>
+    <div class="display-body">
+      <div class="display-preview" aria-hidden="true">
+        <div id="displayPreviewLines" class="display-preview-lines">
+          <span>Where are you going?</span>
+          <span>你要去哪裡？</span>
+        </div>
+      </div>
+      <div class="slider-row">
+        <label for="fontScale">大小</label>
+        <input type="range" id="fontScale" min="0.5" max="2" step="0.05">
+        <output id="fontScaleValue" for="fontScale" class="value"></output>
+      </div>
+      <div class="slider-row" title="字幕離影片底部的距離">
+        <label for="bottomOffset">高度</label>
+        <input type="range" id="bottomOffset" min="0" max="40" step="1">
+        <output id="bottomOffsetValue" for="bottomOffset" class="value"></output>
+      </div>
+      <div class="display-links">
+        <button type="button" id="resetDisplay" class="link-button muted">還原預設</button>
+        <button type="button" id="openStyles" class="link-button muted">更多字幕外觀</button>
+      </div>
+      <p id="openStylesHint" class="hint"></p>
+    </div>
+  </details>
+
   <footer class="footer">
-    <button type="button" id="openNetflix" class="link-button small" hidden>開啟 Netflix</button>
+    <button type="button" id="openAppFooter" class="link-button muted">打開 MultiSub 設定</button>
+    <span id="footerDot" class="footer-sep" aria-hidden="true" hidden>·</span>
+    <button type="button" id="openNetflix" class="link-button muted" hidden>開啟 Netflix</button>
   </footer>
+  </div>
+  </div>
+
+  <dialog id="consentDialog" class="consent-dialog" aria-labelledby="consentTitle">
+    <h2 id="consentTitle" class="consent-title">
+      <svg class="icon" aria-hidden="true"><use href="lucide-sprite.svg#shield-check"/></svg>
+      使用內建 AI 前，先看資料怎麼處理
+    </h2>
+    <ul class="consent-list">
+      <li>要翻譯的字幕文字、Netflix 影片編號和目標語言會送到 MultiSub 伺服器（multisub-api.ncchen99.workers.dev，Cloudflare 託管），再交給 Google Gemini 處理，必要時改用 Anthropic Claude。</li>
+      <li>每日額度用這台 Mac 隨機產生的裝置代碼和加鹽雜湊過的 IP 計算，不保存原始 IP，用量紀錄隔天刪除。</li>
+      <li>翻譯結果在伺服器快取最多 30 天，重看同一集時直接使用。快取裡沒有帳號或裝置資訊。</li>
+      <li>不同意的話，可以在 MultiSub App 改用自己的 API Key 或本機模型，字幕不會經過 MultiSub 伺服器。</li>
+    </ul>
+    <div class="consent-actions">
+      <button type="button" id="consentDeclineBtn">不同意</button>
+      <button type="button" id="consentAgreeBtn" class="primary">同意並使用</button>
+    </div>
+  </dialog>
 
   <script src="shared.js"></script>
+  <script src="ui-select.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

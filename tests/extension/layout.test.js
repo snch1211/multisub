@@ -6,7 +6,7 @@ const assert = require('assert/strict');
 const EXT = process.env.EXT || path.resolve(__dirname, '../../extension');
 
 const manifest = JSON.parse(fs.readFileSync(EXT + '/manifest.json', 'utf8'));
-assert.equal(manifest.version, '1.1.0');
+assert.equal(manifest.version, '1.4.0');
 // The background must be an HTML page that pins UTF-8: with background.scripts
 // Safari decodes the scripts in the system's legacy encoding (Big5, GBK,
 // Shift_JIS…) and shared.js stops parsing.
@@ -28,8 +28,15 @@ console.log('ok   manifest: order and files');
 
 const html = fs.readFileSync(EXT + '/popup.html', 'utf8');
 const scripts = [...html.matchAll(/<script\s+src="([^"]+)"/g)].map((m) => m[1]);
-assert.deepEqual(scripts, ['shared.js', 'popup.js']);
+assert.deepEqual(scripts, ['shared.js', 'ui-select.js', 'popup.js']);
 assert.ok(html.indexOf('popup.css') > 0);
+// Files the popup loads ship in the app extension only if the Xcode project lists them.
+const pbxproj = fs.readFileSync(path.resolve(EXT, '../MultiSub/MultiSub.xcodeproj/project.pbxproj'), 'utf8');
+const popupFiles = new Set([...scripts, ...[...html.matchAll(/(?:href|src)="([^"#:]+)(?:#[^"]*)?"/g)].map((m) => m[1])]);
+for (const f of popupFiles) {
+  assert.ok(fs.existsSync(path.join(EXT, f)), 'missing ' + f);
+  assert.ok(pbxproj.includes('/* ' + f + ' in Resources */'), f + ' is not in the extension target\'s resources');
+}
 assert.ok(!/https?:\/\//.test(html.replace(/http:\/\/localhost:1234\/v1/, '')), 'no external resources');
 // Every id popup.js looks up exists in popup.html, once.
 const js = fs.readFileSync(EXT + '/popup.js', 'utf8');

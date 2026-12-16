@@ -12,7 +12,7 @@
 //     background.js.
 //  6. DOM fallback: when no track data was captured, work from the subtitle
 //     text Netflix renders, line by line.
-//  7. Overlay rendering, including drag-to-position.
+//  7. Overlay rendering.
 //  8. The one-time toast on the first watch page.
 //  9. Sync loop (renders the cue at video.currentTime, detects seeks).
 // 10. Navigation between episodes.
@@ -74,9 +74,6 @@
   // 1. Setup and state
   // ===========================================================================
 
-  // Must match popup.html's #bottomOffset slider min/max.
-  const DRAG_MIN_OFFSET = 0;
-  const DRAG_MAX_OFFSET = 40;
   // A jump in currentTime bigger than this between two ticks is a seek.
   const SEEK_JUMP_SEC = 20;
   // Safari unloads the background page 30 s after its last event and doesn't
@@ -109,16 +106,29 @@
   // CDN hiccup shouldn't cost the whole episode its full-track mode, and an
   // expired URL is replaced once Netflix fetches a fresh manifest.
   const PRIMARY_FETCH_RETRY_MS = [2000, 6000];
+  // This instance started on a page that had already loaded: the usual case
+  // is Safari granting the site permission from the toolbar after the watch
+  // page opened. Netflix fetched the episode's manifest (the track list)
+  // before inject.js could see it, so no tracks will come until the next
+  // manifest. With no tracks this long after such a start, the page is
+  // reloaded once per tab and episode (LATE_RELOAD_KEY in sessionStorage).
+  const LATE_START = (() => {
+    try { return document.readyState === 'interactive' || document.readyState === 'complete'; } catch (e) { return false; }
+  })();
+  const LATE_RELOAD_AFTER_POLLS = 3; // get-tracks polls, 2 s apart
+  const LATE_RELOAD_DELAY_MS = 1500;
+  const LATE_RELOAD_KEY = 'multisub-late-reload';
   // After a fetch failure put the episode in fallback, a fresh track list
   // from Netflix gets this many more tries at the full track.
   const FALLBACK_RECOVERY_MAX = 2;
   // Errors that a different engine setup can fix: retry when it changes.
-  const ENGINE_FIXABLE_CODES = new Set(['engine-not-ready', 'model-not-ready', 'auth-failed', 'native-unavailable']);
+  const ENGINE_FIXABLE_CODES = new Set(['engine-not-ready', 'consent-required', 'model-not-ready', 'auth-failed', 'native-unavailable', 'quota-exceeded', 'provider-quota']);
   // Errors that may clear up by themselves: retry after a pause.
   const AUTO_RETRY_CODES = new Set(['rate-limited', 'network', 'provider-error', 'native-unavailable']);
 
   const TEXT = {
     noData: '沒抓到字幕資料，請重新整理頁面（⌘R）',
+    lateReload: 'MultiSub 剛取得權限，重新載入頁面來抓字幕…',
     noSecond: (lang) => '這部片沒有官方' + MS.languageName(lang) + '字幕，可在 MultiSub 選單改用 AI 翻譯',
     toastTitle: 'MultiSub 已開啟',
     // Mode and language, e.g. 「Netflix 雙語字幕・繁體中文」.
@@ -146,6 +156,7 @@
     netflixAudioBcp47: null,
     selectTimer: null,
     trackPollTimer: null,
+    lateReloading: false, // reloadForMissedManifest() is about to reload the page
     cues: [], // primary track cues [{start, end, text}]
     primaryRetries: 0, // failed fetches of the current primary track
     primaryRetryTimer: null,
@@ -154,6 +165,7 @@
     secondTrackId: null,
     secondState: 'unknown', // unknown | loading | ready | none | failed
     secondCues: [],
+    snappedSecondCues: [],
     secondTimer: null,
     secondTimedOut: false,
     // --- pipeline
@@ -195,7 +207,6 @@
     noDataHintShown: false,
     // Drag mode lives only here (not storage.local) so it can't linger
     // enabled across page reloads; the popup reads it back via get-status.
-    dragModeEnabled: false,
     // --- native
     // The first ping answered (or FIRST_PING_WAIT_MS passed without one).
     startupPingDone: false,
@@ -227,8 +238,19 @@
     return (t && t.language) || '';
   }
 
+  // P-5: render runs every animation frame; look the <video> up again only
+  // when the cached one left the document, or at most once a second (in case
+  // Netflix adds a new player while the old element is still attached).
+  const VIDEO_RECHECK_MS = 1000;
+  let cachedVideo = null;
+  let cachedVideoAt = 0;
+
   function getVideo() {
-    return document.querySelector('video');
+    const now = Date.now();
+    if (cachedVideo && cachedVideo.isConnected && now - cachedVideoAt < VIDEO_RECHECK_MS) return cachedVideo;
+    cachedVideo = document.querySelector('video');
+    cachedVideoAt = now;
+    return cachedVideo;
   }
 
   function pageCommand(msg) {
@@ -456,7 +478,7 @@
     state.netflixActiveBcp47 = msg.bcp47 || null;
     state.netflixActiveForced = !!msg.forced;
     state.netflixAudioBcp47 = msg.audioBcp47 || null;
-    state.lastRenderedKey = null; // the layout may change (see netflixDrawsPrimary)
+    state.lastRenderedKey = null; 
     if (!state.tracks.length) return; // onTracks() selects once the manifest arrives
     if (state.selectTimer) { selectTracks(); return; } // it was waiting for exactly this
     if (state.sourceMode !== 'auto') return; // the viewer picked a track in the popup
@@ -494,6 +516,7 @@
       if (msg.trackId !== state.secondTrackId) return; // superseded by a newer choice
       clearSecondTimer();
       state.secondCues = cuesFrom(msg);
+      rebuildSnappedSecondCues();
       state.secondState = state.secondCues.length ? 'ready' : 'failed';
       dbg('second track cues:', state.secondCues.length);
       onSecondSettled();
@@ -501,6 +524,7 @@
     }
     if (msg.trackId !== state.activeTrackId) return; // superseded by a newer track switch
     state.cues = cuesFrom(msg);
+    rebuildSnappedSecondCues();
     dbg('primary cues:', state.cues.length);
     if (!state.cues.length) { enableFallback('empty-track'); return; }
     state.fallback = false;
@@ -637,6 +661,7 @@
   function switchToTrack(trackId) {
     state.activeTrackId = trackId;
     state.cues = [];
+    rebuildSnappedSecondCues();
     state.fallback = false;
     state.fallbackReason = null;
     state.primaryRetries = 0;
@@ -661,6 +686,7 @@
     clearSecondTimer();
     state.secondTrackId = id;
     state.secondCues = [];
+    state.snappedSecondCues = [];
     state.secondTimedOut = false;
     if (!id) {
       state.secondState = 'none';
@@ -677,6 +703,12 @@
       onSecondSettled();
     }, SECOND_TRACK_TIMEOUT_MS);
     return true;
+  }
+
+  function rebuildSnappedSecondCues() {
+    state.snappedSecondCues = state.cues.length && state.secondCues.length
+      ? MS.snapSecondCues(state.cues, state.secondCues)
+      : state.secondCues;
   }
 
   function onSecondSettled() {
@@ -1076,9 +1108,39 @@
   // Netflix renders each subtitle line in its own container with <br>s in
   // between; textContent would glue the lines together, and innerText loses
   // them while the element is hidden in merged mode, so walk the nodes.
+  //
+  // P-6: the walk runs only after a MutationObserver saw the subtitle
+  // container change (or the container itself was replaced); otherwise the
+  // last text is reused. Without MutationObserver every call walks.
+  const domSub = { container: null, observer: null, dirty: true, text: '', checkedAt: 0 };
+
+  function observeDomSubtitle(container) {
+    if (domSub.observer) domSub.observer.disconnect();
+    domSub.observer = null;
+    domSub.container = container;
+    domSub.dirty = true;
+    if (container && typeof MutationObserver === 'function') {
+      domSub.observer = new MutationObserver(() => { domSub.dirty = true; });
+      domSub.observer.observe(container, { childList: true, characterData: true, subtree: true });
+    }
+  }
+
   function readDomSubtitle() {
-    const container = document.querySelector('.player-timedtext');
+    const now = Date.now();
+    let container = domSub.container;
+    if (!container || !container.isConnected || now - domSub.checkedAt >= VIDEO_RECHECK_MS) {
+      container = document.querySelector('.player-timedtext');
+      domSub.checkedAt = now;
+      if (container !== domSub.container) observeDomSubtitle(container);
+    }
     if (!container) return '';
+    if (!domSub.dirty && domSub.observer) return domSub.text;
+    domSub.dirty = false;
+    domSub.text = walkDomSubtitle(container);
+    return domSub.text;
+  }
+
+  function walkDomSubtitle(container) {
     let out = '';
     (function walk(node) {
       for (const child of node.childNodes) {
@@ -1101,10 +1163,10 @@
     // The local model works one line at a time (and a burst of requests on
     // a cold start would each load it). The tick asks again for whatever
     // line is on screen once the one in flight returns.
-    const cloud = !!(state.engine && state.engine.active === 'cloud');
+    const cloud = !!(state.engine && (state.engine.active === 'cloud' || state.engine.active === 'hosted'));
     if (!cloud && state.fallbackInflight.size) return;
     state.fallbackInflight.add(key);
-    const msg = { type: 'line', kind: kind, text: text, targetLang: settings.targetLang };
+    const msg = { type: 'line', kind: kind, text: text, targetLang: settings.targetLang, movieId: state.urlMovieId || '' };
     if (kind === 'annotate') {
       msg.level = settings.annotateLevel;
       // Optional extra: the language Netflix's player reported, if any.
@@ -1167,8 +1229,8 @@
     overlay.id = 'multisub-overlay';
     overlay.setAttribute(INSTANCE_ATTR, INSTANCE_ID);
     // The upper line goes first in DOM order so #multisub-text stays the
-    // bottom-most child: its position is what bottomOffset and dragging
-    // calibrate against, in every layout.
+    // bottom-most child: its position is what bottomOffset
+    // calibrates against, in every layout.
     overlayOriginal = document.createElement('div');
     overlayOriginal.id = 'multisub-original';
     overlayText = document.createElement('div');
@@ -1178,12 +1240,7 @@
     overlay.appendChild(overlayOriginal);
     overlay.appendChild(overlayText);
     overlay.appendChild(overlayHint);
-    overlayText.addEventListener('pointerdown', onDragPointerDown);
-    overlayText.addEventListener('pointermove', onDragPointerMove);
-    overlayText.addEventListener('pointerup', onDragPointerUp);
-    overlayText.addEventListener('pointercancel', onDragPointerUp);
     applySettingsToOverlay();
-    updateDragAffordance();
   }
 
   function hexToRgba(hex, opacity) {
@@ -1191,14 +1248,6 @@
     if (!m) return 'rgba(0, 0, 0, ' + opacity + ')';
     const n = parseInt(m[1], 16);
     return 'rgba(' + ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255) + ', ' + opacity + ')';
-  }
-
-  // An outline as a 4-direction text-shadow (there's no reliable
-  // cross-engine text-stroke), or 'none' when switched off. No blur: blurred
-  // shadows smear small glyphs such as the glosses.
-  function outlineShadow(enabled, color) {
-    if (!enabled) return 'none';
-    return ['-1px -1px 0 ', '1px -1px 0 ', '-1px 1px 0 ', '1px 1px 0 '].map((o) => o + color).join(', ');
   }
 
   function applySettingsToOverlay() {
@@ -1211,34 +1260,17 @@
     overlay.style.setProperty('--multisub-bg', hexToRgba(st.backgroundColor, st.backgroundOpacity));
     overlay.style.setProperty('--multisub-font', st.fontFamily);
     overlay.style.setProperty('--multisub-line-height', String(st.lineHeight));
-    overlay.style.setProperty('--multisub-outline', outlineShadow(st.outlineEnabled, st.outlineColor));
+    overlay.style.setProperty('--multisub-outline', MS.outlineShadow(st.outlineEnabled, st.outlineColor, st.outlineStyle));
     overlay.style.setProperty('--multisub-font-weight', st.boldEnabled ? 'bold' : 'normal');
     overlay.style.display = settings.enabled ? '' : 'none';
     state.lastRenderedKey = null;
   }
 
-  // Whether the line Netflix itself draws is our primary track, so the
-  // non-merged layout can leave the first line to Netflix. It isn't when
-  // Netflix's subtitles are off (or only show forced narratives), or when
-  // they're in the target language (choosePrimaryTrack then picks another
-  // track) or the viewer picked a different source track in the popup.
-  function netflixDrawsPrimary() {
-    if (state.fallback) return true; // the DOM fallback reads exactly what Netflix draws
-    // No report from Netflix's player (its private API changed): assume it
-    // shows what we picked, as before these reports existed.
-    if (!state.activeTrackReported) return true;
-    const primary = primaryTrack();
-    return !!(primary && state.netflixActiveBcp47 && !state.netflixActiveForced &&
-      MS.sameLanguage(primary.language, state.netflixActiveBcp47));
-  }
-
-  // Merged layout: Netflix's own subtitle element is hidden and we draw both
-  // lines. Annotate always replaces the original line, so it's always merged.
-  // With 雙語合併顯示 off, Netflix draws the first line, which only works
-  // while it draws the primary track; otherwise we draw both lines ourselves
-  // rather than show the target language twice or the original not at all.
+  // MultiSub always draws both lines and hides Netflix's own subtitle
+  // element, so the two never collide with Netflix's positioning (the
+  // 雙語合併顯示 switch was removed in 1.1.2; this was its default).
   function mergedLayout() {
-    return settings.mode === 'annotate' || !!settings.mergedMode || !netflixDrawsPrimary();
+    return true;
   }
 
   // Netflix's subtitles are hidden only while we have something to draw in
@@ -1316,11 +1348,23 @@
     }
   }
 
+  // Whether the overlay expects a second-language line beneath the upper line,
+  // so render() reserves space for it whenever the upper line shows alone.
+  function expectsSecondLine() {
+    if (!mergedLayout()) return false;
+    if (settings.mode === 'netflix') return state.secondState === 'ready';
+    if (settings.mode === 'translate') return state.status !== 'error' && state.status !== 'passthrough';
+    return false;
+  }
+
   // frame: { top, bottom, segments?, second? } — `top` is the upper line
   // (the original in merged layouts), `bottom` the lower one; `segments`
   // renders `bottom` with glosses; `second`: `bottom` is the second language,
   // drawn under the original (ours, or Netflix's own in the non-merged
   // layout), rather than the original itself.
+  let renderSegRef = null;
+  let renderSegId = 0;
+
   function render(frame) {
     if (!overlay) return;
     const hint = currentHint();
@@ -1331,11 +1375,20 @@
     // the two tracks have their own timings, and the Chinese line would
     // change size halfway through whenever its cue outlasts the English one.
     const twoLines = !!frame.bottom && !!frame.second;
-    const segKey = frame.segments ? JSON.stringify(frame.segments) : '';
-    const key = frame.top + '\u0001' + frame.bottom + '\u0001' + segKey + '\u0001' + hint + '\u0001' + twoLines;
+    const reserveSecond = !hint && !!frame.top && !frame.bottom && !!frame.second && expectsSecondLine();
+    // P-5: segments are memoized (annotatedSegments returns the same array
+    // until the text or the gloss plan changes), so identity stands in for
+    // the old per-frame JSON.stringify of the whole array.
+    if (frame.segments !== renderSegRef) {
+      renderSegRef = frame.segments;
+      renderSegId++;
+    }
+    const segKey = frame.segments ? String(renderSegId) : '';
+    const key = frame.top + '\u0001' + frame.bottom + '\u0001' + segKey + '\u0001' + hint + '\u0001' + twoLines + '\u0001' + reserveSecond;
     if (state.lastRenderedKey === key) return;
     state.lastRenderedKey = key;
     overlay.classList.toggle('multisub-two-lines', twoLines);
+    overlay.classList.toggle('multisub-reserve-second', reserveSecond);
     setLines(overlayOriginal, frame.top);
     if (frame.segments) setAnnotatedLines(overlayText, frame.segments);
     else setLines(overlayText, frame.bottom);
@@ -1355,10 +1408,11 @@
     const idx = MS.findCueIndex(state.cues, t);
     const original = idx >= 0 ? state.cues[idx].text || '' : '';
     if (mode === 'netflix') {
-      // Separate timelines: Netflix often splits lines differently per
-      // language, and aligning would drop or merge some of them.
-      const j = state.secondState === 'ready' ? MS.findCueIndex(state.secondCues, t) : -1;
-      return { top: merged ? original : '', bottom: j >= 0 ? state.secondCues[j].text || '' : '', second: true };
+      // Paired boundaries within SNAP_MAX_DELTA_SEC are snapped to the primary
+      // cue so both lines appear and disappear together; larger differences
+      // keep their own timings so nothing is dropped or merged.
+      const j = state.secondState === 'ready' ? MS.findCueIndex(state.snappedSecondCues, t) : -1;
+      return { top: merged ? original : '', bottom: j >= 0 ? state.snappedSecondCues[j].text || '' : '', second: true };
     }
     if (state.status === 'passthrough') return { top: '', bottom: merged ? original : '' };
     if (mode === 'translate') {
@@ -1385,53 +1439,6 @@
     }
     const allowed = Array.isArray(result) ? fallbackAllowed(original, result) : null;
     return { top: '', bottom: original, segments: annotatedSegments(original, allowed) };
-  }
-
-  // --- Drag-to-position. Only reachable while drag mode is on, since
-  // #multisub-text is pointer-events:none otherwise (overlay.css's
-  // .multisub-drag-enabled); the dragModeEnabled checks are defensive.
-  let dragState = null;
-
-  function updateDragAffordance() {
-    if (overlay) overlay.classList.toggle('multisub-drag-enabled', state.dragModeEnabled);
-  }
-
-  function onDragPointerDown(ev) {
-    if (!state.dragModeEnabled) return;
-    const container = overlay.parentElement;
-    if (!container) return;
-    const containerHeight = container.getBoundingClientRect().height;
-    if (!containerHeight) return; // avoid a NaN% offset before layout
-    ev.preventDefault();
-    overlayText.setPointerCapture(ev.pointerId);
-    dragState = {
-      pointerId: ev.pointerId,
-      startY: ev.clientY,
-      containerHeight: containerHeight,
-      startOffset: settings.bottomOffset,
-      currentValue: settings.bottomOffset
-    };
-  }
-
-  function onDragPointerMove(ev) {
-    if (!dragState || ev.pointerId !== dragState.pointerId) return;
-    // Moving the pointer down brings the subtitle closer to the bottom edge,
-    // i.e. a smaller bottomOffset, hence the minus sign.
-    const deltaPercent = ((ev.clientY - dragState.startY) / dragState.containerHeight) * 100;
-    const next = Math.max(DRAG_MIN_OFFSET, Math.min(DRAG_MAX_OFFSET, Math.round(dragState.startOffset - deltaPercent)));
-    dragState.currentValue = next;
-    overlay.style.setProperty('--multisub-bottom', next + '%');
-  }
-
-  function onDragPointerUp(ev) {
-    if (!dragState || ev.pointerId !== dragState.pointerId) return;
-    const finalValue = dragState.currentValue;
-    dragState = null;
-    // Write storage once, on release, not on every pointermove.
-    if (finalValue !== settings.bottomOffset) {
-      settings = Object.assign({}, settings, { bottomOffset: finalValue });
-      api.storage.local.set({ settings: MS.storedSettings(settings) }).catch(() => {});
-    }
   }
 
   // ===========================================================================
@@ -1506,7 +1513,22 @@
     card.appendChild(el('p', 'title', TEXT.toastTitle));
     card.appendChild(el('p', 'body'));
     card.appendChild(el('p', 'body hint', TEXT.toastHint));
-    const close = el('button', 'close', '×');
+    const close = el('button', 'close');
+    // Lucide "x" (ISC License), inlined: a Netflix page can't <use> the
+    // extension's sprite across origins.
+    const xIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    xIcon.setAttribute('viewBox', '0 0 24 24');
+    xIcon.setAttribute('width', '14');
+    xIcon.setAttribute('height', '14');
+    xIcon.setAttribute('fill', 'none');
+    xIcon.setAttribute('stroke', 'currentColor');
+    xIcon.setAttribute('stroke-width', '2');
+    xIcon.setAttribute('stroke-linecap', 'round');
+    xIcon.setAttribute('aria-hidden', 'true');
+    const xPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    xPath.setAttribute('d', 'M18 6 6 18M6 6l12 12');
+    xIcon.appendChild(xPath);
+    close.appendChild(xIcon);
     close.type = 'button';
     close.setAttribute('aria-label', TEXT.toastClose);
     close.addEventListener('click', hideToast);
@@ -1608,7 +1630,29 @@
     render(state.fallback ? fallbackFrame() : cueFrame(t));
   }
 
+  let rafId = null;
+
+  function renderSyncFrame() {
+    if (torn || !state.urlMovieId || !overlay || !settings.enabled || waitingForAppPrefs()) return;
+    const video = getVideo();
+    if (!video) return;
+    const t = video.currentTime;
+    detectSeek(t);
+    render(state.fallback ? fallbackFrame() : cueFrame(t));
+  }
+
+  function scheduleRaf() {
+    if (torn || typeof requestAnimationFrame !== 'function') return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      if (torn) return;
+      if (state.urlMovieId) renderSyncFrame();
+      scheduleRaf();
+    });
+  }
+
   setInterval(tick, 100);
+  scheduleRaf();
 
   // ===========================================================================
   // 10. Navigation (Netflix is a single-page app)
@@ -1650,6 +1694,7 @@
     state.secondTrackId = null;
     state.secondState = 'unknown';
     state.secondCues = [];
+    state.snappedSecondCues = [];
     state.secondTimedOut = false;
     resetItems(null);
     state.kept.clear(); // another episode
@@ -1674,6 +1719,11 @@
     let attempts = 0;
     state.trackPollTimer = setInterval(() => {
       attempts++;
+      if (!state.tracks.length && attempts === LATE_RELOAD_AFTER_POLLS && reloadForMissedManifest(movieId)) {
+        clearInterval(state.trackPollTimer);
+        state.trackPollTimer = null;
+        return;
+      }
       if (state.tracks.length || attempts > 15) {
         clearInterval(state.trackPollTimer);
         state.trackPollTimer = null;
@@ -1683,6 +1733,29 @@
       pageCommand({ type: 'get-tracks', movieId: movieId });
     }, 2000);
     pageCommand({ type: 'get-tracks', movieId: movieId });
+  }
+
+  // A late start (LATE_START) on a watch page with no tracks: reload once so
+  // inject.js is in place before Netflix fetches the manifest again. Returns
+  // whether a reload was scheduled; not again for the same episode in this
+  // tab, so a page that has no tracks for another reason doesn't loop.
+  function reloadForMissedManifest(movieId) {
+    if (!LATE_START || !settings.enabled || state.cues.length) return false;
+    let store = null;
+    try { store = window.sessionStorage || null; } catch (e) { store = null; }
+    if (!store) return false;
+    try {
+      if (store.getItem(LATE_RELOAD_KEY) === String(movieId)) return false;
+      store.setItem(LATE_RELOAD_KEY, String(movieId));
+    } catch (e) { return false; }
+    dbg('no manifest seen since a late start; reloading for', movieId);
+    state.lateReloading = true;
+    showNotice(TEXT.lateReload, LATE_RELOAD_DELAY_MS + 5000);
+    setTimeout(() => {
+      if (torn || state.urlMovieId !== movieId || state.tracks.length) { state.lateReloading = false; return; }
+      try { location.reload(); } catch (e) { state.lateReloading = false; }
+    }, LATE_RELOAD_DELAY_MS);
+    return true;
   }
 
   // ===========================================================================
@@ -1811,12 +1884,12 @@
         errorCode: state.errorCode,
         errorHint: state.errorHint,
         fallback: state.fallback,
+        reloading: !!state.lateReloading,
         secondaryTrackFound: secondaryTrackFound(),
         secondState: state.secondState,
         engineActive: state.engine ? state.engine.active || null : null,
         // A mode restored from state.kept has no job.
-        jobKind: state.job ? state.job.kind : state.itemsKind,
-        dragMode: state.dragModeEnabled
+        jobKind: state.job ? state.job.kind : state.itemsKind
       });
     } else if (msg.type === 'set-track') {
       state.sourceMode = 'manual';
@@ -1837,10 +1910,6 @@
       if (msg.bottomOffset != null && Number.isFinite(Number(msg.bottomOffset))) patch.bottomOffset = Number(msg.bottomOffset);
       settings = Object.assign({}, settings, patch);
       applySettingsToOverlay();
-      sendResponse({ ok: true });
-    } else if (msg.type === 'set-drag-mode') {
-      state.dragModeEnabled = !!msg.enabled;
-      updateDragAffordance();
       sendResponse({ ok: true });
     } else if (msg.type === 'engine-changed') {
       // The popup saw the engine change (it is set up in the app): refresh
@@ -2036,12 +2105,17 @@
     for (const id of liveIntervals) globalThis.clearInterval(id);
     liveTimeouts.clear();
     liveIntervals.clear();
+    if (rafId != null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
     // Closing the port cancels this tab's job in background.js (when the
     // context is still there to hear it).
     try { stopJob(); } catch (e) { /* port already gone */ }
     state.pendingTitleRequests.clear();
     const keepNativeClass = by ? !!by.managesNative : nativeClassHeldByOlderBuild();
     window.removeEventListener('message', onWindowMessage);
+    if (domSub.observer) { domSub.observer.disconnect(); domSub.observer = null; }
     try { api.storage.onChanged.removeListener(onStorageChanged); } catch (e) { /* context gone */ }
     try { api.runtime.onMessage.removeListener(onRuntimeMessage); } catch (e) { /* context gone */ }
     removeToast();

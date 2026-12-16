@@ -20,6 +20,7 @@
 <p align="center">
   <a href="https://snch1211.github.io/multisub/">官方網站</a> ·
   <a href="https://github.com/ncchen99/Multisub/releases/latest">下載 DMG</a> ·
+  <a href="https://chromewebstore.google.com/detail/hcnghmmhpelilcegegddhklajlgdmcfm">Chrome 版本</a> ·
   <a href="PRIVACY.md">隱私權政策</a>
 </p>
 
@@ -39,8 +40,8 @@
 
 模式在 Safari 工具列的 MultiSub 選單切換，選過就會記住。另外還有：
 
-- **生詞本**：在背景把整集英文單字依 CEFR 分級整理，附解釋、翻譯和例句
-- **字幕樣式**：字級、顏色、外框、字型都能調，位置可以直接在影片上拖曳
+- **生詞本**：在背景把整集英文單字依 CEFR 分級整理，附解釋、翻譯和例句，單字和例句都能播放發音（美式或英式）
+- **字幕樣式**：顏色、外框、字型在 App 裡調；字幕大小和高度在 Safari 工具列的 MultiSub 選單用滑桿調，附即時預覽
 - **快取**：處理過的集數會保存，重看不用再等
 
 <table>
@@ -56,7 +57,7 @@
 
 ## 安裝
 
-- **Mac App Store**：審核中，通過後會放上連結。
+- **Mac App Store**：[MultiSub 雙語字幕](https://apps.apple.com/app/id6835382492)
 - **Homebrew**：
 
   ```bash
@@ -64,6 +65,14 @@
   ```
 
 - **GitHub Releases**：下載 [`MultiSub-<版本>.dmg`](https://github.com/ncchen99/Multisub/releases/latest)，把 MultiSub 拖進「應用程式」。DMG 已經過 Apple 公證，直接打開就好。
+
+### Chrome 版本（Windows / macOS）
+
+若使用 Google Chrome（或 Edge、Brave 等 Chromium 核心瀏覽器），可直接從 Chrome 線上應用程式商店安裝跨平台版本（原始碼見 [ncchen99/Multisub-Chrome](https://github.com/ncchen99/Multisub-Chrome)）：
+
+<p>
+  <a href="https://chromewebstore.google.com/detail/hcnghmmhpelilcegegddhklajlgdmcfm"><img src="https://developer.chrome.com/static/docs/webstore/branding/image/iNEddTyWiMfLSwFD6qGq.png" height="58" alt="Available in the Chrome Web Store"></a>
+</p>
 
 ### 系統需求
 

@@ -107,14 +107,12 @@ struct EngineSetupView: View {
 
     var body: some View {
         Group {
-            statusRow
-            Picker("設定方式", selection: $tab) {
-                Text("API Key（推薦）").tag(EngineSetupTab.cloud)
-                Text("本機模型（離線）").tag(EngineSetupTab.local)
+            if let problem = problemText {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .font(.callout)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: .infinity)
+            tabPicker
 
             switch tab {
             case .cloud: cloudRows
@@ -129,6 +127,19 @@ struct EngineSetupView: View {
 
     // MARK: - Status
 
+    /// Only what is wrong, with the fix; nothing while an engine works.
+    private var problemText: String? {
+        guard let status, status.active == nil else { return nil }
+        if status.configured != .local, let provider = savedProviderAwaitingConsent {
+            return "還沒同意傳送到 \(provider.consentRecipient)，請按「儲存並測試」"
+        }
+        switch status.configured {
+        case .local: return "本機模型還沒下載"
+        case .cloud: return "API Key 還沒設定好"
+        case .hosted, .auto: return "還沒設定 AI 引擎：填入自己的 API Key，或下載本機模型"
+        }
+    }
+
     /// Lifecycle modifiers live on this always-present row instead of on the
     /// Group: a modifier on a Group is applied to every child, which would
     /// run each task once per row. A grouped Form can also unload a row that
@@ -136,11 +147,14 @@ struct EngineSetupView: View {
     /// the task only does what is safe to repeat (the draft loads once), and
     /// nothing that must happen relies on this row's `onChange` (see
     /// `startLocalDownload`).
-    private var statusRow: some View {
-        LabeledContent("目前使用") {
-            StatusDot(color: status?.active == nil ? .orange : .green, text: statusText)
-                .foregroundStyle(status?.active == nil ? .secondary : .primary)
+    private var tabPicker: some View {
+        Picker("設定方式", selection: $tab) {
+            Text("API Key").tag(EngineSetupTab.cloud)
+            Text("本機模型").tag(EngineSetupTab.local)
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(maxWidth: .infinity)
         .task {
             if !didLoadDraft {
                 didLoadDraft = true
@@ -170,25 +184,6 @@ struct EngineSetupView: View {
             guard wasDownloading, !isDownloading, Translator.isModelDownloaded(localModelID) else { return }
             measureLocalModel()
             Task { await refreshStatus() }
-        }
-    }
-
-    private var statusText: String {
-        guard let status else { return "檢查中…" }
-        switch status.active {
-        case "cloud":
-            return "\(status.providerName) · \(status.model)"
-        case "local":
-            return "本機模型 · \(ModelCatalog.displayName(for: status.localModelId))"
-        default:
-            if status.configured != .local, let provider = savedProviderAwaitingConsent {
-                return "尚未同意傳送到 \(provider.consentRecipient)，請按「儲存並測試」"
-            }
-            switch status.configured {
-            case .local: return "本機模型還沒下載"
-            case .cloud: return "API Key 還沒設定好"
-            case .auto: return "尚未設定"
-            }
         }
     }
 
@@ -333,7 +328,7 @@ struct EngineSetupView: View {
                 HStack(spacing: 12) {
                     // Never shows the saved key, not even masked: knowing it
                     // exists is all the UI needs.
-                    StatusDot(color: .green, text: "已儲存")
+                    StatusDot(color: MSBrand.ok, text: "已儲存")
                     Button("更換") { replacingKey = true }
                     Button("移除", role: .destructive) { showRemoveKeyConfirm = true }
                 }
@@ -496,7 +491,8 @@ struct EngineSetupView: View {
             }
             if let key = candidate.consentKey { consentGiven.remove(key) }
             let seconds = String(format: "%.1f", Double(result.latencyMs) / 1000)
-            feedback = .success("已儲存，可以用了（\(seconds) 秒）", detail: "「\(result.sample)」")
+            feedback = nil
+            ToastCenter.shared.show("已儲存，可以用了（\(seconds) 秒），試譯「\(result.sample)」")
             await refreshStatus()
         }
     }
@@ -535,7 +531,8 @@ struct EngineSetupView: View {
                 // The user may have switched provider while this was loading.
                 guard requestedProvider == provider else { return }
                 fullModelList = ids
-                feedback = .info("找到 \(ids.count) 個模型，已加進選單。")
+                feedback = nil
+                ToastCenter.shared.show("找到 \(ids.count) 個模型，已加進選單。")
             } catch {
                 guard requestedProvider == provider else { return }
                 feedback = .failure(error.localizedDescription)
@@ -614,7 +611,7 @@ struct EngineSetupView: View {
             case .ok: break
             }
         }
-        return Translator.isModelDownloaded(localModelID) ? .green : .secondary
+        return Translator.isModelDownloaded(localModelID) ? MSBrand.ok : .secondary
     }
 
     private func measureLocalModel() {
@@ -667,7 +664,8 @@ struct EngineSetupView: View {
             do {
                 let result = try await Translator.shared.testEngine()
                 let seconds = String(format: "%.1f", Double(result.latencyMs) / 1000)
-                feedback = .success("可以用了（\(seconds) 秒）", detail: "「\(result.sample)」")
+                feedback = nil
+                ToastCenter.shared.show("可以用了（\(seconds) 秒），試譯「\(result.sample)」")
             } catch {
                 feedback = .failure(error.localizedDescription)
             }
@@ -702,7 +700,7 @@ private struct FeedbackRow: View {
                 }
             } icon: {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(MSBrand.ok)
             }
         case .info(let text):
             Label(text, systemImage: "info.circle")

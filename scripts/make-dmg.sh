@@ -52,7 +52,7 @@ esac
 
 if [ "$NOTARIZE" = "1" ]; then
   if ! xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
-    echo "✗ 找不到公證用的鑰匙圈設定檔「$NOTARY_PROFILE」，請先執行一次："
+    echo "✗ 找不到公證用的鑰匙圈設定檔「${NOTARY_PROFILE}」，請先執行一次："
     echo "    xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <Apple ID> --team-id <Team ID>"
     echo "  （密碼要用 account.apple.com 產生的 App 專用密碼）"
     exit 1
@@ -145,11 +145,11 @@ if [ "$NOTARIZE" = "1" ]; then
   STATUS="$(/usr/bin/plutil -extract status raw "$NOTARY_LOG" 2>/dev/null || echo '?')"
   SUBMISSION="$(/usr/bin/plutil -extract id raw "$NOTARY_LOG" 2>/dev/null || echo '?')"
   if [ "$STATUS" != "Accepted" ]; then
-    echo "✗ 公證未通過（$STATUS）。原因："
+    echo "✗ 公證未通過（${STATUS}）。原因："
     xcrun notarytool log "$SUBMISSION" --keychain-profile "$NOTARY_PROFILE" || true
     exit 1
   fi
-  echo "  ✓ 公證通過（$SUBMISSION）"
+  echo "  ✓ 公證通過（${SUBMISSION}）"
   xcrun stapler staple "$DMG" >/dev/null
   echo "  ✓ 已把公證結果釘進 DMG"
 else

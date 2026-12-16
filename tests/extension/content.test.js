@@ -62,6 +62,7 @@ function makePage(path) {
   const document = {
     documentElement: html, head,
     createElement: (t) => new Node(t),
+    createElementNS: (ns, t) => new Node(t),
     createTextNode: (v) => new Text(v),
     querySelector: (s) => html.querySelector(s),
     querySelectorAll: (s) => html.querySelectorAll(s)
@@ -246,21 +247,20 @@ async function test(name, fn) {
     const pr = t.port().posted.find((m) => m.type === 'prioritize');
     assert.deepEqual(pr, { type: 'prioritize', kind: 'translate', movieId: '81', index: 37 });
 
-    // non-merged, but Netflix draws zh-Hant (not our primary): we draw both
-    // lines and hide Netflix's, instead of showing Chinese twice
+    // Always one stacked layout: whichever track Netflix shows (zh-Hant, the
+    // English primary, forced narratives), MultiSub draws both lines and
+    // hides Netflix's own; the old non-merged setting is ignored.
     await t.setSettings({ mergedMode: false });
     t.video.currentTime = 30;
     await sleep(150);
     assert.equal(t.overlayOriginal().textContent, 'line 7');
     assert.equal(t.overlayOriginal().style.display, 'flex');
     assert.ok(t.html.classList.contains('multisub-native-hidden'));
-    // Netflix switches to English (our primary): it draws the first line again
     t.fromPage({ type: 'active-track', movieId: '81', bcp47: 'en', audioBcp47: 'en' });
     await sleep(150);
-    assert.equal(t.overlayOriginal().style.display, 'none');
+    assert.equal(t.overlayOriginal().style.display, 'flex');
     assert.equal(t.overlayText().textContent, '翻譯七');
-    assert.ok(!t.html.classList.contains('multisub-native-hidden'));
-    // Netflix shows only forced narratives: not the full primary, draw it ourselves
+    assert.ok(t.html.classList.contains('multisub-native-hidden'));
     t.fromPage({ type: 'active-track', movieId: '81', bcp47: 'en', forced: true, audioBcp47: 'en' });
     await sleep(150);
     assert.equal(t.overlayOriginal().style.display, 'flex');
@@ -468,15 +468,6 @@ async function test(name, fn) {
     // adopting the app's styles wrote the settings
     assert.equal(t.store.settings.styles.textColor, '#ffff00');
     for (const k of ['mode', 'targetLang', 'annotateLevel']) assert.ok(!keys().includes(k), k);
-    // so does dragging the subtitles
-    await t.tabMessage({ type: 'set-drag-mode', enabled: true });
-    const text = t.overlayText();
-    text.dispatch('pointerdown', { pointerId: 1, clientY: 300 });
-    text.dispatch('pointermove', { pointerId: 1, clientY: 250 });
-    text.dispatch('pointerup', { pointerId: 1, clientY: 250 });
-    await sleep(20);
-    assert.equal(t.store.settings.bottomOffset, 20);
-    for (const k of ['mode', 'targetLang', 'annotateLevel']) assert.ok(!keys().includes(k), k);
     assert.equal(t.store.settings.prefsUpdatedAt, 0);
     assert.equal((await t.status()).mode, 'netflix');
     t.stop();
@@ -603,7 +594,7 @@ async function test(name, fn) {
     t.timedtext.appendChild(span);
     await sleep(150);
     const line = t.port().posted.find((m) => m.type === 'line');
-    assert.deepEqual(line, { type: 'line', kind: 'annotate', text: 'He was adamant.', targetLang: 'zh-TW', level: 'B1', sourceLang: 'en' });
+    assert.deepEqual(line, { type: 'line', kind: 'annotate', text: 'He was adamant.', targetLang: 'zh-TW', level: 'B1', sourceLang: 'en', movieId: '81' });
     t.port().onMessage.fire({ type: 'line-result', kind: 'annotate', text: 'He was adamant.', result: [{ term: 'adamant', gloss: '堅決' }] });
     await sleep(150);
     assert.equal(t.overlayText().querySelector('.ms-gloss').textContent, '堅決');
@@ -885,13 +876,13 @@ async function test(name, fn) {
     port.onMessage.fire({ type: 'progress', kind: 'translate', start: 7, items: ['翻譯七'] });
     await sleep(150);
     assert.ok(twoLines(t), 'original + translation');
-    // Not merged, Netflix draws the original: still the second of two lines.
+    // Netflix showing the original too changes nothing: MultiSub draws both.
     t.fromPage({ type: 'active-track', movieId: '81', bcp47: 'en', audioBcp47: 'en' });
     await t.setSettings({ mergedMode: false });
     await sleep(150);
-    assert.equal(t.overlayOriginal().style.display, 'none');
+    assert.equal(t.overlayOriginal().style.display, 'flex');
     assert.equal(t.overlayText().textContent, '翻譯七');
-    assert.ok(twoLines(t), "under Netflix's own line");
+    assert.ok(twoLines(t), 'still two lines');
     // annotate: the one line is the original itself
     await t.setSettings({ mode: 'annotate', mergedMode: true, prefsUpdatedAt: 20 });
     await sleep(150);
@@ -943,6 +934,85 @@ async function test(name, fn) {
     assert.ok(twoLines(t), "under Netflix's own line");
     await at(31.5);
     assert.ok(twoLines(t), "after Netflix's own line has gone");
+    t.stop();
+  });
+
+  await test('netflix mode: snaps cue boundaries within 0.6s and reserves second-line height when temporarily absent', async () => {
+    const reserve = (t) => t.html.querySelector('#multisub-overlay').classList.contains('multisub-reserve-second');
+    const en = [
+      { start: 10.0, end: 13.0, text: 'en early-zh' },
+      { start: 15.0, end: 18.0, text: 'en late-zh' },
+      { start: 20.0, end: 23.0, text: 'en longer-diff' }
+    ];
+    const zh = [
+      // Chinese starts 0.25s earlier and ends 0.25s later -> snaps to [10.0, 13.0]
+      { start: 9.75, end: 13.25, text: 'zh 1' },
+      // Chinese starts 0.25s later and ends 0.25s earlier -> snaps to [15.0, 18.0]
+      { start: 15.25, end: 17.75, text: 'zh 2' },
+      // Chinese starts 0.9s later (> 0.6s) -> start stays 20.9, end snaps to 23.0
+      { start: 20.9, end: 23.2, text: 'zh 3' }
+    ];
+    const t = boot({ stored: settingsWith({ mode: 'netflix' }), ping: () => ({ ok: true, engine: null }) });
+    await toFetch(t);
+    t.fromPage({ type: 'cues', movieId: '81', trackId: 'en:SUBTITLES:0', purpose: 'source', cues: en });
+    t.fromPage({ type: 'cues', movieId: '81', trackId: 'zh:SUBTITLES:2', purpose: 'reference', cues: zh });
+    const at = async (time) => { t.video.currentTime = time; await sleep(150); };
+
+    // Before cue 0 starts: neither is shown (even though raw zh started at 9.75)
+    await at(9.85);
+    assert.equal(t.overlayOriginal().style.display, 'none');
+    assert.equal(t.overlayText().style.display, 'none');
+    assert.ok(!reserve(t));
+
+    // At cue 0 start: both appear together
+    await at(10.05);
+    assert.equal(t.overlayOriginal().textContent, 'en early-zh');
+    assert.equal(t.overlayText().textContent, 'zh 1');
+    assert.ok(!reserve(t));
+
+    // Past cue 0 end + CUE_HOLD_SEC (13.15): both disappear together (even though raw zh ended at 13.25)
+    await at(13.20);
+    assert.equal(t.overlayOriginal().style.display, 'none');
+    assert.equal(t.overlayText().style.display, 'none');
+
+    // At cue 1 start: both appear together (even though raw zh started at 15.25)
+    await at(15.05);
+    assert.equal(t.overlayOriginal().textContent, 'en late-zh');
+    assert.equal(t.overlayText().textContent, 'zh 2');
+    assert.ok(!reserve(t));
+
+    // At cue 1 end (17.90): both still stay together (even though raw zh ended at 17.75)
+    await at(17.90);
+    assert.equal(t.overlayOriginal().textContent, 'en late-zh');
+    assert.equal(t.overlayText().textContent, 'zh 2');
+
+    // At cue 2 start (20.2): en is on screen, zh > 0.6s away so absent -> reserveSecond kicks in
+    await at(20.2);
+    assert.equal(t.overlayOriginal().textContent, 'en longer-diff');
+    assert.equal(t.overlayText().style.display, 'none');
+    assert.ok(reserve(t), 'reserves second-line space when second line is temporarily absent');
+
+    // Once zh 3 appears at 21.0: reserveSecond turns off
+    await at(21.0);
+    assert.equal(t.overlayText().textContent, 'zh 3');
+    assert.ok(!reserve(t), 'no reserve class when both lines show');
+
+    // Annotate mode never reserves a second line
+    await t.setSettings({ mode: 'annotate', prefsUpdatedAt: 25 });
+    await at(20.2);
+    assert.ok(!reserve(t), 'annotate never reserves second line');
+
+    // The retired mergedMode: false is ignored: still reserves, as in the default layout
+    await t.setSettings({ mode: 'netflix', mergedMode: false, prefsUpdatedAt: 30 });
+    await at(20.2);
+    assert.ok(reserve(t), 'old non-merged setting ignored');
+
+    // Hint shown -> does not reserve second line
+    await t.setSettings({ mode: 'netflix', mergedMode: true, targetLang: 'ko', prefsUpdatedAt: 35 });
+    await at(20.2);
+    assert.ok(t.hint().textContent.length > 0);
+    assert.ok(!reserve(t), 'no reserve when no second track or hint is shown');
+
     t.stop();
   });
 
@@ -1197,6 +1267,48 @@ async function test(name, fn) {
     assert.ok(t.ports.every((p) => p.disconnected));
     assert.ok(!t.ports.some((p) => p.posted.length && p !== port), 'no job sent');
     t.stop();
+  });
+
+  await test('late start (permission granted after the page loaded): no tracks -> one reload per tab and episode', async () => {
+    const session = new Map();
+    const latePage = (answerTracks) => {
+      const page = makePage('/watch/81');
+      page.document.readyState = 'complete';
+      page.window.sessionStorage = { getItem: (k) => (session.has(k) ? session.get(k) : null), setItem: (k, v) => session.set(k, String(v)) };
+      page.reloads = 0;
+      page.location.reload = () => { page.reloads++; };
+      if (answerTracks) {
+        const post = page.window.postMessage;
+        page.window.postMessage = (m) => {
+          post(m);
+          if (m.__multisub_cmd && m.type === 'get-tracks') setImmediate(() => page.fromPage({ type: 'tracks', movieId: '81', tracks: TRACKS }));
+        };
+      }
+      return page;
+    };
+    const ping = () => ({ ok: true, engine: cloudEngine });
+    // Same tab, but the extension was reloaded under it: the page's inject.js
+    // still has the track list, so nothing reloads.
+    const withTracks = boot({ stored: settingsWith({ mode: 'netflix' }), ping, page: latePage(true) });
+    const first = boot({ stored: settingsWith({ mode: 'netflix' }), ping, page: latePage(false) });
+    await sleep(4500);
+    assert.equal((await first.status()).status, 'waiting-tracks');
+    assert.equal(first.page.reloads, 0, 'not before the third poll');
+    await sleep(2300);
+    const st = await first.status();
+    assert.equal(st.reloading, true);
+    assert.match(first.hint().textContent, /剛取得權限/);
+    await sleep(1700);
+    assert.equal(first.page.reloads, 1);
+    assert.equal(withTracks.page.reloads, 0);
+    assert.equal((await withTracks.status()).reloading, false);
+    first.stop(); withTracks.stop();
+    // After that reload the tab still has no tracks: no second reload.
+    const again = boot({ stored: settingsWith({ mode: 'netflix' }), ping, page: latePage(false) });
+    await sleep(8000);
+    assert.equal(again.page.reloads, 0);
+    assert.notEqual((await again.status()).reloading, true);
+    again.stop();
   });
 
   console.log('\n' + passed + ' tests passed' + (process.exitCode ? ', some FAILED' : ''));

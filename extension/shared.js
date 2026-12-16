@@ -13,16 +13,53 @@
   // config.json (MultiSubConfig.styles, delivered on every native `ping`);
   // these defaults only apply before the app has ever sent anything, and
   // must stay in sync with SubtitleStyle in Shared/Config.swift.
+  //
+  // The default is Netflix's own look: no box behind the text, and a soft
+  // outline that fades out (outlineStyle 'soft', see outlineShadow()). The
+  // boxed look with a crisp 1px outline is the 經典雙語 preset
+  // (outlineStyle 'hard').
   const DEFAULT_STYLES = Object.freeze({
     textColor: '#ffffff',
     backgroundColor: '#000000',
-    backgroundOpacity: 0.5,
+    backgroundOpacity: 0,
     outlineEnabled: true,
     outlineColor: '#000000',
+    outlineStyle: 'soft',
     fontFamily: '"Netflix Sans", "Helvetica Neue", "PingFang TC", "Noto Sans TC", sans-serif',
     lineHeight: 1.35,
     boldEnabled: false
   });
+
+  // How an outline is drawn: 'soft' (blurred, Netflix-like) or 'hard'.
+  const OUTLINE_STYLES = Object.freeze(['soft', 'hard']);
+
+  function rgbTriplet(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+    const n = m ? parseInt(m[1], 16) : 0;
+    return ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255);
+  }
+
+  // The outline as a CSS text-shadow (there's no reliable cross-engine
+  // text-stroke), or 'none' when switched off.
+  //  - 'soft': stacked blurred shadows in em, so they scale with the text:
+  //    a tight, nearly opaque one for an edge that reads on bright scenes,
+  //    then wider, fainter ones that fade out like Netflix's own subtitles.
+  //    SubtitleStylesView.swift's preview draws the same layers.
+  //  - 'hard': a crisp 1px outline in four directions.
+  // Anything else counts as 'soft'.
+  function outlineShadow(enabled, color, style) {
+    if (!enabled) return 'none';
+    if (style === 'hard') {
+      return ['-1px -1px 0 ', '1px -1px 0 ', '-1px 1px 0 ', '1px 1px 0 '].map((o) => o + color).join(', ');
+    }
+    const rgb = rgbTriplet(color);
+    return [
+      '0 0 0.04em rgba(' + rgb + ', 0.95)',
+      '0 0 0.09em rgba(' + rgb + ', 0.85)',
+      '0 0.03em 0.18em rgba(' + rgb + ', 0.7)',
+      '0 0 0.35em rgba(' + rgb + ', 0.45)'
+    ].join(', ');
+  }
 
   // `name` is the language's name in Traditional Chinese, for sentences such
   // as 「這部片沒有 Netflix 官方的日文字幕」; `label` is what the pickers show.
@@ -123,9 +160,6 @@
     fontScale: 1,
     bottomOffset: 10, // percent from the bottom of the player
     styles: DEFAULT_STYLES,
-    // Netflix's own subtitle element is hidden and MultiSub draws both lines,
-    // so the two never collide with Netflix's positioning.
-    mergedMode: true,
     // Timestamp of the last explicit change to mode/targetLang/annotateLevel;
     // compared with the app's config.prefs.updatedAt (newest wins).
     prefsUpdatedAt: 0
@@ -156,9 +190,16 @@
     'engine-not-ready': '還沒設定 AI 引擎，點 Safari 工具列的 MultiSub 圖示設定',
     'model-not-ready': '本機模型還沒下載，請到 MultiSub App 下載',
     'auth-failed': 'API Key 無效或已過期，請到 MultiSub App 重新貼上',
-    'rate-limited': 'AI 服務的額度用完或請求太頻繁，請稍後再試',
+    // The service's short-term limit (per minute); background.js waits it
+    // out and content.js asks again later, so this says no more than that.
+    'rate-limited': 'AI 請求太頻繁，稍等一下會自動重試',
+    // Your own API key's account is out of credit or over its spending cap.
+    'provider-quota': 'AI 服務帳戶的額度用完了，請到服務商網站儲值或調高用量上限',
+    'quota-exceeded': '今日免費 AI 額度已用完（每日 6 集劇集或 3 部電影），明天會自動重置，或打開 MultiSub App 填入自己的 API Key 繼續使用',
     'network': '連不上 AI 服務，請檢查網路',
-    'provider-error': 'AI 服務暫時出錯，請稍後再試'
+    'provider-error': 'AI 服務暫時出錯，請稍後再試',
+    'consent-required': '使用免費內建 AI 前需要你的同意：點 Safari 工具列的 MultiSub 圖示，按「需要先同意使用條款」',
+    'bad-request': '無法辨識這部影片，請重新整理頁面再試一次'
   });
 
   const NETFLIX_ORIGINS = Object.freeze(['*://*.netflix.com/*']);
@@ -225,6 +266,75 @@
       if (matched.length) result[i] = matched.join(' ');
     }
     return result;
+  }
+
+  // Maximum boundary drift (seconds) between an overlapping primary cue and
+  // a second-language cue that snapSecondCues aligns to the primary cue.
+  const SNAP_MAX_DELTA_SEC = 0.6;
+
+  // Snaps each second-language cue's start/end to an overlapping primary cue
+  // when they differ by at most `maxDeltaSec`, so paired lines appear and
+  // disappear together in netflix mode without dropping or merging cues.
+  // Never mutates its inputs.
+  function snapSecondCues(primaryCues, secondCues, maxDeltaSec) {
+    const second = Array.isArray(secondCues) ? secondCues : [];
+    if (!second.length) return [];
+    const primary = Array.isArray(primaryCues) ? primaryCues : [];
+    if (!primary.length) return second.map((s) => Object.assign({}, s));
+    const limit = maxDeltaSec == null ? SNAP_MAX_DELTA_SEC : maxDeltaSec;
+    const pMaxEnds = maxEnds(primary);
+    const out = [];
+    let pIdx = 0;
+
+    for (let i = 0; i < second.length; i++) {
+      const s = second[i];
+      while (pIdx < primary.length && pMaxEnds[pIdx] <= s.start) pIdx++;
+      let bestStart = null;
+      let bestStartDelta = Infinity;
+      let bestEnd = null;
+      let bestEndDelta = Infinity;
+      for (let k = pIdx; k < primary.length; k++) {
+        const p = primary[k];
+        if (p.start >= s.end) break;
+        const overlap = Math.min(p.end, s.end) - Math.max(p.start, s.start);
+        if (overlap <= 0) continue;
+        const sd = Math.abs(p.start - s.start);
+        if (sd <= limit && sd < bestStartDelta) {
+          bestStartDelta = sd;
+          bestStart = p.start;
+        }
+        const ed = Math.abs(p.end - s.end);
+        if (ed <= limit && ed < bestEndDelta) {
+          bestEndDelta = ed;
+          bestEnd = p.end;
+        }
+      }
+      let start = bestStart !== null ? bestStart : s.start;
+      let end = bestEnd !== null ? bestEnd : s.end;
+      if (end <= start) {
+        start = s.start;
+        end = s.end;
+      }
+      out.push(Object.assign({}, s, { start: start, end: end }));
+    }
+
+    // Preserve monotonic start order and prevent consecutive cues that didn't
+    // overlap originally from overlapping after snapping.
+    for (let j = 1; j < out.length; j++) {
+      if (out[j].start < out[j - 1].start) {
+        out[j].start = Math.max(second[j].start, out[j - 1].start);
+        if (out[j].end <= out[j].start) out[j].end = Math.max(second[j].end, out[j].start + 0.05);
+      }
+      if (second[j - 1].end <= second[j].start + 0.001 && out[j - 1].end > out[j].start) {
+        if (out[j].start > out[j - 1].start) {
+          out[j - 1].end = out[j].start;
+        } else {
+          out[j].start = Math.max(second[j].start, out[j - 1].end);
+          if (out[j].end <= out[j].start) out[j].end = Math.max(second[j].end, out[j].start + 0.05);
+        }
+      }
+    }
+    return out;
   }
 
   // Splits cue indices into scene-sized chunks for annotate requests:
@@ -361,9 +471,9 @@
   // mode becomes DEFAULT_MODE, without touching prefsUpdatedAt. An install
   // from before modes existed (v1.0) has a stored object with neither a
   // `mode` nor a `prefsUpdatedAt` key: it starts in DEFAULT_MODE like a new
-  // install, and keeps its own mergedMode, which back then defaulted to off,
-  // so upgrading doesn't change its layout. (Objects written through
-  // storedSettings may lack `mode` too, but always carry prefsUpdatedAt.)
+  // install. (Objects written through storedSettings may lack `mode` too,
+  // but always carry prefsUpdatedAt.) The old mergedMode switch is gone:
+  // MultiSub always draws both lines.
   function mergeSettings(stored) {
     const s = stored && typeof stored === 'object' ? stored : null;
     const out = Object.assign({}, DEFAULT_SETTINGS, s || {});
@@ -375,10 +485,7 @@
     out.fontScale = Number(out.fontScale) > 0 ? Number(out.fontScale) : DEFAULT_SETTINGS.fontScale;
     out.bottomOffset = Number.isFinite(Number(out.bottomOffset)) ? Number(out.bottomOffset) : DEFAULT_SETTINGS.bottomOffset;
     out.prefsUpdatedAt = Number(out.prefsUpdatedAt) || 0;
-    const has = (key) => Object.prototype.hasOwnProperty.call(s, key);
-    const legacy = !!s && !has('mode') && !has('prefsUpdatedAt');
-    if (legacy) out.mergedMode = s.mergedMode === true;
-    else out.mergedMode = out.mergedMode !== false;
+    delete out.mergedMode;
     return out;
   }
 
@@ -549,6 +656,8 @@
 
   root.MS = Object.freeze({
     DEFAULT_STYLES: DEFAULT_STYLES,
+    OUTLINE_STYLES: OUTLINE_STYLES,
+    outlineShadow: outlineShadow,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     DEFAULT_MODE: DEFAULT_MODE,
     FALLBACK_TARGET_LANG: FALLBACK_TARGET_LANG,
@@ -567,6 +676,8 @@
     defaultTargetLang: defaultTargetLang,
     modeById: modeById,
     alignCues: alignCues,
+    SNAP_MAX_DELTA_SEC: SNAP_MAX_DELTA_SEC,
+    snapSecondCues: snapSecondCues,
     chunkCues: chunkCues,
     fixedChunks: fixedChunks,
     orderChunks: orderChunks,

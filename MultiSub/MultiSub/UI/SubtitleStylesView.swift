@@ -2,19 +2,8 @@
 //  SubtitleStylesView.swift
 //  MultiSub
 //
-//  字幕樣式. Behavior ported from the old AppKit ViewController's styles tab
-//  (loadStyleControls/styleControlChanged/resetStyles/updateStylePreview/
-//  hexString/color(fromHex:)).
-//
-//  Controls bind directly to `configStore.config.styles` via computed
-//  `Binding`s (hex↔Color conversion happens in the getter, the setter writes
-//  through `configStore.update`) instead of
-//  mirroring into local @State reloaded on `onAppear`. An earlier version
-//  used local @State + a load/save timing guard, but SwiftUI doesn't
-//  guarantee `.onChange` fires before a deferred `Task` resets that guard —
-//  found in regression testing, where the race actually fired and
-//  silently overwrote a real saved style with `SubtitleStyle()` defaults.
-//  Binding straight to the model has no load step and therefore no race.
+//  字幕外觀: live preview, 5 one-click minimalist presets, and a collapsed
+//  DisclosureGroup for fine-grained customization.
 //
 
 import AppKit
@@ -22,15 +11,94 @@ import SwiftUI
 
 @MainActor
 struct SubtitleStylesView: View {
-    @Environment(ConfigStore.self) private var configStore
+    private struct StylePreset: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String
+        let style: SubtitleStyle
+    }
 
-    /// Named font presets; the App stores whichever CSS `font-family` string
-    /// is selected directly in `config.json` (`SubtitleStyle.fontFamily`), so
-    /// content.js never needs to map an id back to a value.
+    @Environment(ConfigStore.self) private var configStore
+    @State private var showCustomDetails = false
+
     private let fontOptions: [(title: String, cssValue: String)] = [
         ("預設（Netflix Sans）", SubtitleStyle.defaultFontFamily),
         ("系統預設", "-apple-system, system-ui, \"PingFang TC\", sans-serif"),
         ("襯線體", "Georgia, \"Noto Serif TC\", serif"),
+    ]
+
+    private static let presets: [StylePreset] = [
+        StylePreset(
+            id: "netflix",
+            title: "Netflix 原生",
+            subtitle: "無底色柔和陰影",
+            style: SubtitleStyle()
+        ),
+        StylePreset(
+            id: "classic",
+            title: "經典雙語",
+            subtitle: "半透明黑底白字",
+            style: {
+                var s = SubtitleStyle()
+                s.backgroundOpacity = 0.5
+                s.outlineStyle = "hard"
+                return s
+            }()
+        ),
+        StylePreset(
+            id: "minimal",
+            title: "極簡純白",
+            subtitle: "無底色清晰描邊",
+            style: {
+                var s = SubtitleStyle()
+                s.textColor = "#ffffff"
+                s.backgroundColor = "#000000"
+                s.backgroundOpacity = 0.0
+                s.outlineEnabled = true
+                s.outlineColor = "#000000"
+                s.outlineStyle = "hard"
+                s.fontFamily = "-apple-system, system-ui, \"PingFang TC\", sans-serif"
+                s.lineHeight = 1.30
+                s.boldEnabled = false
+                return s
+            }()
+        ),
+        StylePreset(
+            id: "cinema",
+            title: "電影院",
+            subtitle: "暖黃襯線字體",
+            style: {
+                var s = SubtitleStyle()
+                s.textColor = "#ffeb85"
+                s.backgroundColor = "#000000"
+                s.backgroundOpacity = 0.65
+                s.outlineEnabled = true
+                s.outlineColor = "#000000"
+                s.outlineStyle = "hard"
+                s.fontFamily = "Georgia, \"Noto Serif TC\", serif"
+                s.lineHeight = 1.40
+                s.boldEnabled = false
+                return s
+            }()
+        ),
+        StylePreset(
+            id: "study",
+            title: "學習專注",
+            subtitle: "高對比加粗易讀",
+            style: {
+                var s = SubtitleStyle()
+                s.textColor = "#ffffff"
+                s.backgroundColor = "#111111"
+                s.backgroundOpacity = 0.82
+                s.outlineEnabled = false
+                s.outlineColor = "#000000"
+                s.outlineStyle = "hard"
+                s.fontFamily = "-apple-system, system-ui, \"PingFang TC\", sans-serif"
+                s.lineHeight = 1.50
+                s.boldEnabled = true
+                return s
+            }()
+        ),
     ]
 
     private static let outlineOffsets: [CGSize] = [
@@ -44,62 +112,122 @@ struct SubtitleStylesView: View {
     var body: some View {
         VStack(spacing: 0) {
             preview
-                .padding()
+                .padding([.horizontal, .top])
+                .padding(.bottom, 8)
+
             Form {
-                Section("文字") {
-                    ColorPicker("字色", selection: textColorBinding, supportsOpacity: false)
-                    Picker("字體", selection: fontFamilyBinding) {
-                        ForEach(fontOptions, id: \.cssValue) { option in
-                            Text(option.title).tag(option.cssValue)
+                Section("快速風格") {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(Self.presets) { preset in
+                            presetCard(preset)
                         }
                     }
-                    HStack {
-                        Text("行高")
-                        Slider(value: lineHeightBinding, in: 1.0...2.0)
-                        Text(String(format: "%.2f", styles.lineHeight))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Toggle("粗體", isOn: boldEnabledBinding)
-                }
-
-                Section("背景") {
-                    ColorPicker("背景色", selection: backgroundColorBinding, supportsOpacity: false)
-                    HStack {
-                        Text("不透明度")
-                        Slider(value: backgroundOpacityBinding, in: 0...1)
-                        Text(String(format: "%.0f%%", styles.backgroundOpacity * 100))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Section("描邊") {
-                    Toggle("啟用描邊", isOn: outlineEnabledBinding)
-                    ColorPicker("描邊顏色", selection: outlineColorBinding, supportsOpacity: false)
-                        .disabled(!styles.outlineEnabled)
+                    .padding(.vertical, 4)
                 }
 
                 Section {
-                    Button("還原預設") { resetStyles() }
+                    DisclosureGroup("自訂細節", isExpanded: $showCustomDetails) {
+                        ColorPicker("字色", selection: textColorBinding, supportsOpacity: false)
+                        Picker("字體", selection: fontFamilyBinding) {
+                            ForEach(fontOptions, id: \.cssValue) { option in
+                                Text(option.title).tag(option.cssValue)
+                            }
+                        }
+                        HStack {
+                            Text("行高")
+                            Slider(value: lineHeightBinding, in: 1.0...2.0)
+                            Text(String(format: "%.2f", styles.lineHeight))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        Toggle("粗體", isOn: boldEnabledBinding)
+
+                        Divider()
+
+                        ColorPicker("背景色", selection: backgroundColorBinding, supportsOpacity: false)
+                        HStack {
+                            Text("背景不透明度")
+                            Slider(value: backgroundOpacityBinding, in: 0...1)
+                            Text(String(format: "%.0f%%", styles.backgroundOpacity * 100))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Divider()
+
+                        Toggle("啟用描邊", isOn: outlineEnabledBinding)
+                        Picker("描邊樣式", selection: outlineStyleBinding) {
+                            Text("柔和（Netflix 風格）").tag("soft")
+                            Text("清晰硬邊").tag("hard")
+                        }
+                        .disabled(!styles.outlineEnabled)
+                        ColorPicker("描邊顏色", selection: outlineColorBinding, supportsOpacity: false)
+                            .disabled(!styles.outlineEnabled)
+
+                        Divider()
+
+                        HStack {
+                            Spacer()
+                            Button("還原預設") { resetStyles() }
+                        }
+                    }
                 }
             }
             .formStyle(.grouped)
         }
     }
 
+    // MARK: - Preset Card
+
+    private func presetCard(_ preset: StylePreset) -> some View {
+        let isSelected = styles == preset.style
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return Button {
+            configStore.update { $0.styles = preset.style }
+        } label: {
+            HStack(spacing: 10) {
+                Text("Aa")
+                    .font(.system(size: 13, weight: preset.style.boldEnabled ? .bold : .medium))
+                    .foregroundStyle(color(fromHex: preset.style.textColor))
+                    .frame(width: 34, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(DesignSystem.previewPlayerBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(color(fromHex: preset.style.backgroundColor).opacity(preset.style.backgroundOpacity))
+                            )
+                    )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(preset.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(preset.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(isSelected ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.03)))
+            .overlay(shape.strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: isSelected ? 1.5 : 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
     // MARK: - Live preview
 
-    /// Fake player frame (hardcoded-color exception #2) with the two lines
-    /// the extension draws in its default merged layout (overlay.css): the
-    /// original line on top at full size and the second-language line under
-    /// it at 80% (`--multisub-second-scale`), each in its own box and both
-    /// using every style setting. Both are two-line text so the 行高 slider
-    /// has something to visibly demonstrate — a single-line preview made
-    /// that control a no-op visually.
     private var preview: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(DesignSystem.previewPlayerBackground)
             VStack(spacing: 4) {
                 previewSubtitleLine("I never thought I'd see you\nagain after everything that happened.", size: Self.previewOriginalSize)
@@ -110,7 +238,6 @@ struct SubtitleStylesView: View {
         .frame(height: 140)
     }
 
-    /// Point size of the preview's original line; the second line is 80% of it.
     private static let previewOriginalSize: CGFloat = 15
 
     private func previewSubtitleLine(_ text: String, size: CGFloat) -> some View {
@@ -120,28 +247,43 @@ struct SubtitleStylesView: View {
             .background(color(fromHex: styles.backgroundColor).opacity(styles.backgroundOpacity), in: RoundedRectangle(cornerRadius: size * 0.15))
     }
 
-    /// Multi-directional offset-stack outline — same technique
-    /// `overlay.css`'s text-shadow outline uses, so the preview matches what
-    /// actually renders on Netflix rather than a different-looking stroke API.
     private func outlinedPreviewText(_ text: String, size: CGFloat) -> some View {
         ZStack {
-            if styles.outlineEnabled {
+            if styles.outlineEnabled, styles.outlineStyle == "hard" {
                 ForEach(Array(Self.outlineOffsets.enumerated()), id: \.offset) { _, offset in
                     previewTextBase(text, size: size)
                         .foregroundStyle(color(fromHex: styles.outlineColor))
                         .offset(offset)
                 }
             }
-            previewTextBase(text, size: size)
-                .foregroundStyle(color(fromHex: styles.textColor))
+            if styles.outlineEnabled, styles.outlineStyle != "hard" {
+                softOutlinedText(text, size: size)
+            } else {
+                previewTextBase(text, size: size)
+                    .foregroundStyle(color(fromHex: styles.textColor))
+            }
         }
         .multilineTextAlignment(.center)
     }
 
-    /// `lineSpacing` (SwiftUI adds space only *between* lines,
-    /// unlike CSS line-height which also pads above/below each line) mirrors
-    /// how the extension's overlay now turns 行高 into a gap between lines
-    /// rather than inflating the background box (see overlay.css).
+    /// The soft outline as stacked blurred shadows, the same layers (in em,
+    /// so scaled by the font size) as shared.js's `outlineShadow()` draws
+    /// on Netflix: (y offset, blur, opacity).
+    private static let softOutlineLayers: [(y: CGFloat, blur: CGFloat, opacity: Double)] = [
+        (0, 0.04, 0.95), (0, 0.09, 0.85), (0.03, 0.18, 0.7), (0, 0.35, 0.45),
+    ]
+
+    private func softOutlinedText(_ text: String, size: CGFloat) -> some View {
+        let outline = color(fromHex: styles.outlineColor)
+        // CSS blur radius is twice the Gaussian's standard deviation;
+        // SwiftUI's shadow radius is close to the CSS value halved.
+        return Self.softOutlineLayers.reduce(AnyView(
+            previewTextBase(text, size: size).foregroundStyle(color(fromHex: styles.textColor))
+        )) { view, layer in
+            AnyView(view.shadow(color: outline.opacity(layer.opacity), radius: layer.blur * size / 2, x: 0, y: layer.y * size))
+        }
+    }
+
     private func previewLineSpacing(size: CGFloat) -> CGFloat {
         CGFloat(styles.lineHeight - 1) * size
     }
@@ -152,7 +294,7 @@ struct SubtitleStylesView: View {
             .lineSpacing(previewLineSpacing(size: size))
     }
 
-    // MARK: - Bindings (hex↔Color conversion at the model boundary)
+    // MARK: - Bindings
 
     private var textColorBinding: Binding<Color> {
         Binding(
@@ -203,6 +345,13 @@ struct SubtitleStylesView: View {
         Binding(
             get: { configStore.config.styles.backgroundOpacity },
             set: { newValue in configStore.update { $0.styles.backgroundOpacity = newValue } }
+        )
+    }
+
+    private var outlineStyleBinding: Binding<String> {
+        Binding(
+            get: { configStore.config.styles.outlineStyle == "hard" ? "hard" : "soft" },
+            set: { newValue in configStore.update { $0.styles.outlineStyle = newValue } }
         )
     }
 
